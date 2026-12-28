@@ -28,6 +28,7 @@ import vn.thanhtuanle.problem.ProblemService;
 import vn.thanhtuanle.problem.dto.ProblemResponseDto;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -39,6 +40,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import vn.thanhtuanle.contest.enrollment.ContestPasswords;
 import vn.thanhtuanle.contest.enrollment.EnrollmentRepository;
 import vn.thanhtuanle.contest.enrollment.EnrollmentService;
 import java.util.UUID;
@@ -62,6 +64,8 @@ public class ContestService {
     /** Running and upcoming contests together, the earliest start first (so running ones before upcoming). */
     static final int NOT_ENDED_LIMIT = 50;
     private static final String RESERVED_SLUG = "all";
+    /** Registered for nothing: stands in for an anonymous viewer in a query. */
+    private static final UUID NOBODY = new UUID(0, 0);
     private static final String SLUG_INDEX = "ux_contests_slug";
 
     private final ContestRepository contests;
@@ -89,8 +93,10 @@ public class ContestService {
         List<ContestStatus> statuses = editor
                 ? List.of(ContestStatus.DRAFT, ContestStatus.PUBLISHED)
                 : List.of(ContestStatus.PUBLISHED);
-        List<Contest> notEnded = contests.findNotEndedAt(statuses, now, PageRequest.of(0, NOT_ENDED_LIMIT));
-        List<Contest> past = contests.findEndedAt(statuses, now, PageRequest.of(0, PAST_LIMIT));
+        UUID listedFor = viewer.orElse(NOBODY);
+        List<Contest> notEnded = contests.findNotEndedAt(statuses, now, listedFor, editor,
+                PageRequest.of(0, NOT_ENDED_LIMIT));
+        List<Contest> past = contests.findEndedAt(statuses, now, listedFor, editor, PageRequest.of(0, PAST_LIMIT));
         List<Contest> listed = Stream.concat(notEnded.stream(), past.stream()).toList();
         Map<UUID, Integer> counts = problemCounts(listed);
         Registrations registrations = registrations(listed, viewer);
@@ -129,7 +135,7 @@ public class ContestService {
      */
     @Transactional(readOnly = true)
     public ContestDetail detail(String slug, boolean editor, boolean problemEditor, Optional<UUID> viewer) {
-        Contest contest = visible(slug, editor);
+        Contest contest = enrollmentService.requireVisible(slug, editor, viewer);
         return toDetail(contest, editor, editor && problemEditor, viewer);
     }
 
@@ -155,8 +161,9 @@ public class ContestService {
                 .startsAt(startsAt)
                 .endsAt(endsAt)
                 .status(r.status())
-                .enrollment(r.enrollment() == null ? ContestEnrollment.OPEN : r.enrollment())
+                .freezeAt(freezeAt(startsAt, endsAt, r.freezeMinutes() == null ? 0 : r.freezeMinutes()))
                 .build();
+        setKind(contest, r.enrollment() == null ? ContestEnrollment.OPEN : r.enrollment(), r.password());
         setProblems(contest, chosen);
         claimSlug(contest);
         return toDetail(contest, true, problemEditor, Optional.empty());
@@ -195,20 +202,41 @@ public class ContestService {
             throw new AppException(ErrorCode.CONTEST_HOLDS_INACTIVE_PROBLEMS);
         }
 
+        contest.setFreezeAt(changedFreezeAt(contest, r.freezeMinutes(), startsAt, endsAt));
         contest.setTitle(r.title());
         contest.setDescription(r.description());
         contest.setStartsAt(startsAt);
         contest.setEndsAt(endsAt);
         contest.setStatus(r.status());
-        if (r.enrollment() != null) {
-            contest.setEnrollment(r.enrollment());
-        }
+        setKind(contest, r.enrollment() != null ? r.enrollment() : contest.getEnrollment(), r.password());
         if (chosen != null) {
             contest.getProblems().clear();
             contests.flush(); // the old rows go first: (contest, label) and (contest, problem) are unique
             setProblems(contest, chosen);
         }
         return toDetail(contest, true, problemEditor, Optional.empty());
+    }
+
+    /** An admin ends the scoreboard freeze: idempotent, for good, and only once the contest has ended (409). */
+    @Transactional
+    public void unfreeze(String slug) {
+        Contest contest = findForUpdate(slug);
+        if (contest.getFreezeAt() == null) {
+            throw new AppException(ErrorCode.CONTEST_NOT_FROZEN);
+        }
+        if (phase(contest, clock.instant()) != ContestPhase.ENDED) {
+            throw new AppException(ErrorCode.CONTEST_NOT_ENDED);
+        }
+        if (contest.getUnfrozenAt() == null) {
+            contest.setUnfrozenAt(clock.instant());
+            log.info("Scoreboard of contest {} revealed", slug);
+        }
+    }
+
+    /** The contests whose scoreboard is frozen now: their verdicts must not show anywhere public. */
+    @Transactional(readOnly = true)
+    public List<UUID> frozenIds() {
+        return contests.findFrozenIds(clock.instant());
     }
 
     /** Refused (409) for a PUBLISHED contest that has started; otherwise its problems and scores go with it. */
@@ -239,7 +267,7 @@ public class ContestService {
      */
     @Transactional(readOnly = true)
     public ProblemResponseDto problem(String slug, String label, boolean editor, Optional<UUID> viewer) {
-        Contest contest = visible(slug, editor);
+        Contest contest = enrollmentService.requireVisible(slug, editor, viewer);
         if (!editor && phase(contest, clock.instant()) == ContestPhase.UPCOMING) {
             throw notFound(slug);
         }
@@ -268,7 +296,7 @@ public class ContestService {
     /** Whether the contest takes only registered submitters (contest enrollment design §4.4). */
     @Transactional(readOnly = true)
     public boolean requiresEnrollment(UUID contestId) {
-        return contests.findById(contestId).map(c -> c.getEnrollment() == ContestEnrollment.REQUIRED).orElse(false);
+        return contests.findById(contestId).map(c -> c.getEnrollment().needsRegistration()).orElse(false);
     }
 
     /**
@@ -291,21 +319,9 @@ public class ContestService {
         return new ResourceAlreadyExistException("Contest slug already exists: " + slug);
     }
 
-    private Contest find(String slug) {
-        return contests.findBySlug(slug).orElseThrow(() -> notFound(slug));
-    }
-
     /** For a change: the row stays locked until the transaction ends, so two changes of one contest serialise. */
     private Contest findForUpdate(String slug) {
         return contests.findBySlugForUpdate(slug).orElseThrow(() -> notFound(slug));
-    }
-
-    private Contest visible(String slug, boolean editor) {
-        Contest contest = find(slug);
-        if (contest.getStatus() == ContestStatus.DRAFT && !editor) {
-            throw notFound(slug);
-        }
-        return contest;
     }
 
     private static ResourceNotFoundException notFound(String slug) {
@@ -327,6 +343,48 @@ public class ContestService {
      */
     private static Instant seconds(Instant time) {
         return time.truncatedTo(ChronoUnit.SECONDS);
+    }
+
+    /** The kind with its password: a PASSWORD contest always has one, no other kind keeps one. */
+    private static void setKind(Contest contest, ContestEnrollment kind, String password) {
+        contest.setEnrollment(kind);
+        if (kind != ContestEnrollment.PASSWORD) {
+            contest.setPasswordHash(null);
+        } else if (password != null) {
+            contest.setPasswordHash(ContestPasswords.hash(password));
+        } else if (contest.getPasswordHash() == null) {
+            throw new IllegalArgumentException("Enter a password for this contest");
+        }
+    }
+
+    /** {@code minutes} before the end; null (never) for 0. */
+    private static Instant freezeAt(Instant startsAt, Instant endsAt, long minutes) {
+        if (minutes == 0) {
+            return null;
+        }
+        Instant freezeAt = endsAt.minus(minutes, ChronoUnit.MINUTES);
+        if (freezeAt.isBefore(startsAt)) {
+            throw new IllegalArgumentException("The scoreboard cannot freeze before the contest starts");
+        }
+        return freezeAt;
+    }
+
+    /**
+     * The freeze follows the end until it begins. Then it stays, even when the end moves: a later freeze would reveal
+     * what the board already hides. A finished contest gets none, as everyone has seen its board.
+     */
+    private Instant changedFreezeAt(Contest contest, Integer minutes, Instant startsAt, Instant endsAt) {
+        Instant freezeAt = contest.getFreezeAt();
+        long current = freezeAt == null ? 0 : Duration.between(freezeAt, contest.getEndsAt()).toMinutes();
+        boolean begun = freezeAt != null && !freezeAt.isAfter(clock.instant());
+        boolean ended = phase(contest, clock.instant()) == ContestPhase.ENDED;
+        if (started(contest) && (begun || ended)) {
+            if (minutes != null && minutes != current) {
+                throw new AppException(ErrorCode.CONTEST_FREEZE_LOCKED);
+            }
+            return freezeAt;
+        }
+        return freezeAt(startsAt, endsAt, minutes == null ? current : minutes);
     }
 
     private static void requireWindow(Instant startsAt, Instant endsAt) {
@@ -443,9 +501,12 @@ public class ContestService {
         // The count comes from the problem rows whether or not they are shown (the same count the list carries).
         int problemCount = contestProblems.countByContestIds(List.of(contest.getId())).stream()
                 .findFirst().map(c -> (int) c.getProblems()).orElse(0);
-        return new ContestDetail(contest.getSlug(), contest.getTitle(), contest.getDescription(), contest.getStartsAt(),
+        boolean membersOnly = !enrollmentService.mayEnter(contest, viewer, editor);
+        return new ContestDetail(contest.getSlug(), contest.getTitle(),
+                membersOnly ? null : contest.getDescription(), contest.getStartsAt(),
                 contest.getEndsAt(), contest.getStatus(), phase, views, problemCount, progress, now,
-                contest.getEnrollment(), registrations.count(contest.getId()), registrations.enrolled(contest.getId()));
+                contest.getEnrollment(), registrations.count(contest.getId()), registrations.enrolled(contest.getId()),
+                membersOnly, contest.getFreezeAt(), contest.isFrozenAt(now));
     }
 
     /** The viewer's score rows by label, for the problems shown. */

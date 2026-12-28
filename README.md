@@ -22,7 +22,8 @@ Internal API: `GetJudgeSpec` (NOT_FOUND for an unknown or deleted slug, FAILED_P
 bundle is published, UNAVAILABLE when MinIO cannot be read; with a `contest_slug`, a spec with `contest_id` only
 while that PUBLISHED contest runs and contains the problem, INACTIVE included, else FAILED_PRECONDITION with the
 trailer `oj-reason: CONTEST_NOT_RUNNING`), `GetSampleTestCases` (sample cases only; deleted problems included;
-unknown id → empty) and `ListVisibleSlugs` (which of at most 100 slugs are ACTIVE; more → INVALID_ARGUMENT).
+unknown id → empty), `ListVisibleSlugs` (which of at most 100 slugs are ACTIVE; more → INVALID_ARGUMENT) and
+`ListFrozenContests` (the contests whose scoreboard is frozen now; oj-common 0.13.0).
 Under the `tls` profile callers authenticate by client
 certificate: 9090 serves TLS, requires a CA-signed certificate and answers only the CNs in
 `oj.tls.grpc-allowed-clients` (submission-service; PERMISSION_DENIED otherwise). A set `oj.rpc.token`
@@ -45,6 +46,27 @@ every registered user (those without a counted submission after the ranked rows)
 `enrollment`, `enrolledCount` and the caller's `enrolled`; the kind cannot change once the contest has started
 (409 `CONTEST_STARTED`). `GetJudgeSpec` takes the submitter in `user_id` and refuses a submitter who is not registered
 for a REQUIRED contest with FAILED_PRECONDITION and the trailer `oj-reason: NOT_ENROLLED` (oj-common 0.9.0).
+
+Private contests (V12): two more kinds register like `REQUIRED`, but only registered users and holders of
+`contest:update` read the description, problems, scoreboard, announcements and questions, after the end too.
+- `PASSWORD`: strangers see the title and times (`membersOnly: true`; the rest answers 403 `CONTEST_MEMBERS_ONLY`).
+  `POST …/enroll` takes `{"password"}`: a wrong one is a 403 `CONTEST_PASSWORD_WRONG`, and after 10 wrong ones in 15
+  minutes the user waits (429 `CONTEST_PASSWORD_LOCKED` with `Retry-After`). Only its BCrypt hash is stored, and no
+  answer or log line holds either.
+- `INVITE`: strangers get a 404 and do not see it listed. `POST …/enrollments {"usernames": [1 to 100]}`
+  (`contest:update`) registers users; one unknown name is a 400 that adds nobody. An invited user cannot withdraw.
+- A problem that is ACTIVE stays readable at `/problems`, whichever contest holds it.
+
+Announcements and questions: `GET …/messages` answers what the caller may read, newest first. `POST/DELETE
+…/announcements` and `PUT …/questions/{id}/answer {"answer", "published"}` need `contest:update`. `POST …/questions` is
+for contestants while the contest runs, up to 5 unanswered ones each. A question is private to its asker and the
+managers until its answer is published, and then shows without the asker. All of it is plain text.
+
+Scoreboard freeze: `freezeMinutes` on create or update hides later results that long before the end, and can change until
+it begins (then 409 `CONTEST_FREEZE_LOCKED`). Contestants then see the board as of submissions sent before the freeze,
+with a `pending` count of later tries; managers see the real one. It stays so after the end until
+`POST …/unfreeze` (`contest:update`, 409 before the end), which cannot be undone. While a contest is frozen, the verdicts
+the board hides are also left out of the problems' public statistics (`v_public_problem_stats`), for managers too.
 
 Checkers: `PUT/GET/DELETE /problems/{slug}/checker` (`problem:update`) store a C++ checker under its version, at
 `sources/<slug>/spj-<sha256 hex>.cpp`, and republish the bundle with `"spj": true`; the row's `spj` and `spj_version`

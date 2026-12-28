@@ -4,6 +4,7 @@ import vn.thanhtuanle.contest.ContestEnrollment;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import vn.thanhtuanle.contest.ContestStatus;
 
@@ -33,7 +34,25 @@ public record ContestRequest(
         List<String> problemSlugs,
         /** Who may take part (contest enrollment design §4): required on create; left out on update, the kind stays. */
         @NotNull(groups = OnCreate.class, message = "Registration kind is required")
-        ContestEnrollment enrollment) {
+        ContestEnrollment enrollment,
+        /** For a PASSWORD contest: needed when it becomes one; left out later, the password stays. */
+        @Pattern(regexp = "[ -~]{4,64}", message = "Password must be 4 to 64 letters, digits or symbols without accents")
+        String password,
+        /** The scoreboard freezes this long before the end; 0 is never. Left out on update, it stays as it is. */
+        @PositiveOrZero(message = "Freeze minutes must not be negative")
+        Integer freezeMinutes) {
+
+    /** Without a password or a freeze. */
+    public ContestRequest(String slug, String title, String description, Instant startsAt, Instant endsAt,
+            ContestStatus status, List<String> problemSlugs, ContestEnrollment enrollment) {
+        this(slug, title, description, startsAt, endsAt, status, problemSlugs, enrollment, null, null);
+    }
+
+    /** Without the password: a record prints every component. */
+    @Override
+    public String toString() {
+        return "ContestRequest[slug=" + slug + "]";
+    }
 
     /** The rules that apply on create only. */
     public interface OnCreate {

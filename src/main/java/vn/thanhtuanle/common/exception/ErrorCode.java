@@ -15,6 +15,19 @@ public enum ErrorCode implements ErrorCodeSpec {
     // Registration (contest enrollment design §4.3).
     ENROLLMENT_NOT_REQUIRED("This contest is open to everyone", HttpStatus.CONFLICT),
     ENROLLMENT_CLOSED("Registration for this contest is closed", HttpStatus.CONFLICT),
+    /** An INVITE contest: only an admin adds or removes its users. */
+    ENROLLMENT_BY_INVITATION("This contest is by invitation: ask an admin to add or remove you", HttpStatus.CONFLICT),
+    CONTEST_PASSWORD_WRONG("Wrong contest password", HttpStatus.FORBIDDEN),
+    CONTEST_PASSWORD_LOCKED("Too many wrong passwords for this contest. Try again later", HttpStatus.TOO_MANY_REQUESTS),
+    CONTEST_MEMBERS_ONLY("This contest is private: join it first", HttpStatus.FORBIDDEN),
+    IDENTITY_UNAVAILABLE("User accounts are unavailable, try again in a moment", HttpStatus.SERVICE_UNAVAILABLE),
+    // Scoreboard freeze.
+    CONTEST_FREEZE_LOCKED("The scoreboard freeze can no longer change: it has begun or the contest has ended", HttpStatus.CONFLICT),
+    CONTEST_NOT_FROZEN("This contest has no scoreboard freeze", HttpStatus.CONFLICT),
+    CONTEST_NOT_ENDED("The scoreboard can be revealed once the contest has ended", HttpStatus.CONFLICT),
+    // Announcements and questions.
+    QUESTIONS_CLOSED("Questions are open while the contest runs, to its contestants", HttpStatus.CONFLICT),
+    TOO_MANY_OPEN_QUESTIONS("You have 5 questions waiting for an answer already", HttpStatus.CONFLICT),
     UNCATEGORIZED_EXCEPTION("Uncategorized error", HttpStatus.INTERNAL_SERVER_ERROR);
 
     private final String message;

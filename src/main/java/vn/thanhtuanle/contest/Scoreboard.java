@@ -21,7 +21,8 @@ import java.util.UUID;
  * The ICPC ranking, a pure function of the score rows. A solved cell's minutes are the whole minutes (floored, and
  * never below 0) from the contest's start to the first accepted submit; the penalty is the sum over solved cells of
  * those minutes plus 20 per wrong try before the accepted one. Contestants rank by solved count descending, then
- * penalty ascending; equal solved and penalty share a rank. There is no freeze.
+ * penalty ascending; equal solved and penalty share a rank. A freeze is the
+ * caller's: it passes the rows as they stood, with the later tries as {@code pending}, which never rank.
  */
 public final class Scoreboard {
 
@@ -71,7 +72,8 @@ public final class Scoreboard {
             // this keeps a row from before it, should one exist, from ranking first with a negative penalty.
             Long minutes = solved ? Math.max(0L, Duration.between(startsAt, row.acceptedAt()).toMinutes()) : null;
             cellsByUser.computeIfAbsent(row.userId(), u -> new TreeMap<>())
-                    .put(label, new ProblemCell(solved, row.attemptsBeforeAc() + (solved ? 1 : 0), minutes));
+                    .put(label, new ProblemCell(solved, row.attemptsBeforeAc() + (solved ? 1 : 0), minutes,
+                            row.pending()));
         }
 
         List<Line> lines = new ArrayList<>();
@@ -110,9 +112,9 @@ public final class Scoreboard {
         return ranked;
     }
 
-    /** Whether the row counts: solved, or wrong tries counted. Only compile or system errors (0, no AC) do not. */
+    /** Whether the row counts: solved, or tries counted or pending. Only compile or system errors (0, no AC) do not. */
     static boolean counts(ScoreRow row) {
-        return row.acceptedAt() != null || row.attemptsBeforeAc() > 0;
+        return row.acceptedAt() != null || row.attemptsBeforeAc() > 0 || row.pending() > 0;
     }
 
     private static ScoreboardUser user(UUID id, PublicUser profile) {

@@ -11,6 +11,8 @@ import vn.thanhtuanle.oj.common.grpc.ProblemRpcReasons;
 import vn.thanhtuanle.oj.common.grpc.problem.v1.GetJudgeSpecRequest;
 import vn.thanhtuanle.oj.common.grpc.problem.v1.GetSampleTestCasesRequest;
 import vn.thanhtuanle.oj.common.grpc.problem.v1.JudgeSpec;
+import vn.thanhtuanle.oj.common.grpc.problem.v1.ListFrozenContestsRequest;
+import vn.thanhtuanle.oj.common.grpc.problem.v1.ListFrozenContestsResponse;
 import vn.thanhtuanle.oj.common.grpc.problem.v1.ListVisibleSlugsRequest;
 import vn.thanhtuanle.oj.common.grpc.problem.v1.ListVisibleSlugsResponse;
 import vn.thanhtuanle.oj.common.grpc.problem.v1.ProblemInternalGrpc;
@@ -140,6 +142,14 @@ public class ProblemInternalGrpcService extends ProblemInternalGrpc.ProblemInter
         }
         responseObserver.onNext(ListVisibleSlugsResponse.newBuilder()
                 .addAllSlugs(queries.visibleSlugs(request.getSlugsList())).build());
+        responseObserver.onCompleted();
+    }
+
+    @Override
+    public void listFrozenContests(ListFrozenContestsRequest request,
+                                   StreamObserver<ListFrozenContestsResponse> responseObserver) {
+        responseObserver.onNext(ListFrozenContestsResponse.newBuilder()
+                .addAllContestIds(contests.frozenIds().stream().map(UUID::toString).toList()).build());
         responseObserver.onCompleted();
     }
 
