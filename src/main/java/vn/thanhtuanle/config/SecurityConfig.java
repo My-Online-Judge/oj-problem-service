@@ -3,6 +3,7 @@ package vn.thanhtuanle.config;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -25,12 +26,6 @@ public class SecurityConfig {
             "/h2-console/**",
             "/swagger-ui/**",
             "/v3/api-docs/**",
-            // Problems are public to read; every mutation is guarded by @PreAuthorize.
-            "/api/v1/problems",
-            "/api/v1/problems/**",
-            // Contests too: the list and detail are public; mutations and contest problems are guarded by @PreAuthorize.
-            "/api/v1/contests",
-            "/api/v1/contests/**",
             // Observability endpoints for Prometheus scrape + ops (T5-11). Metric/health data
             // only; other actuator endpoints (env, beans, …) stay authenticated.
             "/actuator/prometheus",
@@ -39,6 +34,9 @@ public class SecurityConfig {
             "/actuator/health",
             "/actuator/health/**",
     };
+
+    private static final String[] PROBLEMS = {"/api/v1/problems", "/api/v1/problems/**"};
+    private static final String[] CONTESTS = {"/api/v1/contests", "/api/v1/contests/**"};
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
@@ -52,6 +50,15 @@ public class SecurityConfig {
                 .csrf(AbstractHttpConfigurer::disable)
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(WHITE_LIST).permitAll()
+                        // Public to read (an endpoint that is not says so with @PreAuthorize).
+                        .requestMatchers(HttpMethod.GET, PROBLEMS).permitAll()
+                        .requestMatchers(HttpMethod.HEAD, PROBLEMS).permitAll()
+                        .requestMatchers(HttpMethod.GET, CONTESTS).permitAll()
+                        .requestMatchers(HttpMethod.HEAD, CONTESTS).permitAll()
+                        // @PreAuthorize names each write's exact permission, but runs after an upload (up to 55 MB) is
+                        // on disk: a caller who can write no problem at all is refused here, before the body is read.
+                        .requestMatchers(PROBLEMS)
+                        .hasAnyAuthority("problem:create", "problem:update", "problem:delete")
                         .anyRequest().authenticated())
                 .exceptionHandling(exception -> exception
                         .authenticationEntryPoint(authenticationEntryPoint)
