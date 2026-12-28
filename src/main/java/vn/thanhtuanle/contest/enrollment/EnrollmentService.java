@@ -16,7 +16,9 @@ import vn.thanhtuanle.contest.ContestRepository;
 import vn.thanhtuanle.contest.ContestStatus;
 import vn.thanhtuanle.contest.dto.EnrollmentRow;
 import vn.thanhtuanle.contest.dto.EnrollmentState;
+import vn.thanhtuanle.contest.dto.InviteResult;
 import vn.thanhtuanle.contest.dto.ScoreboardUser;
+import vn.thanhtuanle.oj.common.identity.IdentityUnavailableException;
 import vn.thanhtuanle.oj.common.identity.PublicUser;
 import vn.thanhtuanle.oj.common.identity.PublicUserClient;
 import vn.thanhtuanle.oj.common.web.error.AppException;
@@ -26,6 +28,7 @@ import vn.thanhtuanle.oj.common.web.payload.PageSizes;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -38,7 +41,8 @@ import java.util.stream.Collectors;
  * Registration for contests that require it (contest enrollment design §4.2–§4.3). A user registers from publish
  * until the contest ends and may withdraw before the start; an admin removes anyone at any time. Whether a viewer may
  * see a contest's problems ({@link #maySeeProblems}) is decided here, and the gRPC judge-spec check asks
- * {@link #isEnrolled} before letting a submission into a contest.
+ * {@link #isEnrolled} before letting a submission into a contest. So is who may see a private contest at all
+ * ({@link #requireVisible}, {@link #requireAccess}).
  */
 @Service
 @RequiredArgsConstructor
@@ -50,14 +54,31 @@ public class EnrollmentService {
     private final PublicUserClient publicUsers;
     private final PlatformTransactionManager transactionManager;
     private final Clock clock;
+    private final ContestPasswords passwords;
 
-    /** Registers the caller: idempotent. 404 for an unknown contest (a DRAFT, for a non-editor). */
+    /** Without a password. */
     @Transactional
     public EnrollmentState enroll(String slug, UUID userId, boolean editor) {
-        Contest contest = visible(slug, editor);
-        requireRequired(contest);
+        return enroll(slug, userId, editor, null);
+    }
+
+    /**
+     * Registers the caller: idempotent. 404 for an unknown contest (a DRAFT, for a non-editor). A PASSWORD contest
+     * takes its password. A refusal still commits: it is thrown before the registration, and the counted wrong
+     * password must stay.
+     */
+    @Transactional(noRollbackFor = AppException.class)
+    public EnrollmentState enroll(String slug, UUID userId, boolean editor, String password) {
+        Contest contest = requireVisible(slug, editor, Optional.of(userId));
+        requireRegistrable(contest);
         if (contest.getStatus() != ContestStatus.PUBLISHED || phase(contest) == ContestPhase.ENDED) {
             throw new AppException(ErrorCode.ENROLLMENT_CLOSED);
+        }
+        if (contest.getEnrollment().isPrivate() && !isEnrolled(contest.getId(), userId)) {
+            if (contest.getEnrollment() == ContestEnrollment.INVITE) {
+                throw new AppException(ErrorCode.ENROLLMENT_BY_INVITATION);
+            }
+            passwords.check(contest, userId, password);
         }
         if (enrollments.insertIfAbsent(contest.getId(), userId, clock.instant()) > 0) {
             log.info("User {} registered for contest {}", userId, slug);
@@ -68,8 +89,11 @@ public class EnrollmentService {
     /** Withdraws the caller: idempotent, and only before the start (the clock is running for everyone after it). */
     @Transactional
     public EnrollmentState withdraw(String slug, UUID userId, boolean editor) {
-        Contest contest = visible(slug, editor);
-        requireRequired(contest);
+        Contest contest = requireVisible(slug, editor, Optional.of(userId));
+        requireRegistrable(contest);
+        if (contest.getEnrollment() == ContestEnrollment.INVITE) {
+            throw new AppException(ErrorCode.ENROLLMENT_BY_INVITATION);
+        }
         if (contest.getStatus() != ContestStatus.PUBLISHED || phase(contest) != ContestPhase.UPCOMING) {
             throw new AppException(ErrorCode.ENROLLMENT_CLOSED);
         }
@@ -85,6 +109,40 @@ public class EnrollmentService {
         Contest contest = contests.findBySlug(slug).orElseThrow(() -> notFound(slug));
         if (enrollments.deleteByContestAndUser(contest.getId(), userId) > 0) {
             log.info("User {} removed from contest {} by an admin", userId, slug);
+        }
+    }
+
+    /**
+     * An admin registers these users, at any phase: all of them, or none when a username is unknown (400). Users
+     * registered already stay. Not transactional as a whole, for the reason {@link #participants} gives.
+     */
+    public InviteResult invite(String slug, List<String> usernames) {
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        tx.executeWithoutResult(s -> requireRegistrable(contests.findBySlug(slug).orElseThrow(() -> notFound(slug))));
+        Set<UUID> userIds = new LinkedHashSet<>();
+        Set<String> unknown = new LinkedHashSet<>();
+        for (String username : new LinkedHashSet<>(usernames)) {
+            // shortcut: one (cached) call a name, at most 100; ask identity for them together if invites get slow
+            profile(username).ifPresentOrElse(u -> userIds.add(u.id()), () -> unknown.add(username));
+        }
+        if (!unknown.isEmpty()) {
+            throw new IllegalArgumentException("Unknown username: " + String.join(", ", unknown));
+        }
+        return tx.execute(s -> {
+            Contest contest = contests.findBySlug(slug).orElseThrow(() -> notFound(slug));
+            Instant now = clock.instant();
+            int added = userIds.stream().mapToInt(id -> enrollments.insertIfAbsent(contest.getId(), id, now)).sum();
+            log.info("{} users added to contest {} by an admin", added, slug);
+            return new InviteResult(added, userIds.size() - added);
+        });
+    }
+
+    private Optional<PublicUser> profile(String username) {
+        try {
+            return publicUsers.byUsername(username);
+        } catch (IdentityUnavailableException e) {
+            log.warn("Invite refused, identity is unavailable: {}", e.toString());
+            throw new AppException(ErrorCode.IDENTITY_UNAVAILABLE);
         }
     }
 
@@ -132,13 +190,40 @@ public class EnrollmentService {
 
     /**
      * Whether a viewer may see (and open) a contest's problems once it has started: an editor always; everyone once
-     * it has ended; everyone signed in while an OPEN one runs; registered users while a REQUIRED one runs.
+     * it has ended, unless it is private; everyone signed in while an OPEN one runs; registered users otherwise.
      */
     @Transactional(readOnly = true)
     public boolean maySeeProblems(Contest contest, Optional<UUID> viewer, boolean editor) {
-        if (editor || phase(contest) == ContestPhase.ENDED || contest.getEnrollment() == ContestEnrollment.OPEN) {
-            return true;
+        boolean archived = phase(contest) == ContestPhase.ENDED && !contest.getEnrollment().isPrivate();
+        return editor || archived || !contest.getEnrollment().needsRegistration() || isMember(contest, viewer);
+    }
+
+    /** Whether the viewer may see more of the contest than its title and times: anyone, unless it is private. */
+    @Transactional(readOnly = true)
+    public boolean mayEnter(Contest contest, Optional<UUID> viewer, boolean editor) {
+        return editor || !contest.getEnrollment().isPrivate() || isMember(contest, viewer);
+    }
+
+    /** The contest, or a 404: unknown, a DRAFT for a non-editor, or an INVITE contest for a stranger. */
+    @Transactional(readOnly = true)
+    public Contest requireVisible(String slug, boolean editor, Optional<UUID> viewer) {
+        return contests.findBySlug(slug)
+                .filter(c -> editor || c.getStatus() != ContestStatus.DRAFT)
+                .filter(c -> c.getEnrollment() != ContestEnrollment.INVITE || mayEnter(c, viewer, editor))
+                .orElseThrow(() -> notFound(slug));
+    }
+
+    /** As {@link #requireVisible}; a stranger to a PASSWORD contest is refused with a 403. */
+    @Transactional(readOnly = true)
+    public Contest requireAccess(String slug, boolean editor, Optional<UUID> viewer) {
+        Contest contest = requireVisible(slug, editor, viewer);
+        if (!mayEnter(contest, viewer, editor)) {
+            throw new AppException(ErrorCode.CONTEST_MEMBERS_ONLY);
         }
+        return contest;
+    }
+
+    private boolean isMember(Contest contest, Optional<UUID> viewer) {
         return viewer.map(u -> isEnrolled(contest.getId(), u)).orElse(false);
     }
 
@@ -148,14 +233,8 @@ public class EnrollmentService {
         return enrollments.userIdsOf(contestId);
     }
 
-    private Contest visible(String slug, boolean editor) {
-        return contests.findBySlug(slug)
-                .filter(c -> editor || c.getStatus() != ContestStatus.DRAFT)
-                .orElseThrow(() -> notFound(slug));
-    }
-
-    private static void requireRequired(Contest contest) {
-        if (contest.getEnrollment() != ContestEnrollment.REQUIRED) {
+    private static void requireRegistrable(Contest contest) {
+        if (!contest.getEnrollment().needsRegistration()) {
             throw new AppException(ErrorCode.ENROLLMENT_NOT_REQUIRED);
         }
     }

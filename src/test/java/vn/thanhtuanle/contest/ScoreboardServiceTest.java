@@ -36,6 +36,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -147,7 +148,7 @@ class ScoreboardServiceTest extends PostgresTest {
         when(users.byIds(anyCollection())).thenReturn(Map.of(alice, profile(alice, "alice"), bob, profile(bob, "bob")));
         running();
 
-        ScoreboardResponse board = scoreboards.scoreboard(slug, false);
+        ScoreboardResponse board = scoreboards.scoreboard(slug, false, Optional.empty());
 
         assertThat(board.labels()).containsExactly("A", "B");
         assertThat(board.rows()).extracting(ScoreboardRow::rank, ScoreboardRow::user, ScoreboardRow::solved,
@@ -170,7 +171,7 @@ class ScoreboardServiceTest extends PostgresTest {
         when(users.byIds(anyCollection())).thenReturn(Map.of()); // what PublicUserClient answers when identity fails
         running();
 
-        ScoreboardResponse board = scoreboards.scoreboard(slug, false);
+        ScoreboardResponse board = scoreboards.scoreboard(slug, false, Optional.empty());
 
         assertThat(board.rows()).extracting(ScoreboardRow::user, ScoreboardRow::solved, ScoreboardRow::penalty)
                 .containsExactly(tuple(new ScoreboardUser(alice, null, null), 1, 7L));
@@ -186,12 +187,12 @@ class ScoreboardServiceTest extends PostgresTest {
         score(slug, tester, p1, 0, T.minus(Duration.ofMinutes(30)));
         em.clear();
 
-        ScoreboardResponse anyone = scoreboards.scoreboard(slug, false);
+        ScoreboardResponse anyone = scoreboards.scoreboard(slug, false, Optional.empty());
 
         assertThat(anyone.labels()).containsExactly("A", "B");
         assertThat(anyone.rows()).isEmpty();
         verifyNoInteractions(users);
-        assertThat(scoreboards.scoreboard(slug, true).rows())
+        assertThat(scoreboards.scoreboard(slug, true, Optional.empty()).rows())
                 .extracting(r -> r.user().id(), ScoreboardRow::penalty, ScoreboardRow::problems)
                 .containsExactly(tuple(tester, 0L, Map.of("A", new ProblemCell(true, 1, 0L))));
     }
@@ -204,9 +205,9 @@ class ScoreboardServiceTest extends PostgresTest {
         score(slug, alice, p, 1, null);
         running();
 
-        assertThatThrownBy(() -> scoreboards.scoreboard(slug, false)).isInstanceOf(ResourceNotFoundException.class);
-        assertThat(scoreboards.scoreboard(slug, true).rows()).extracting(r -> r.user().id()).containsExactly(alice);
-        assertThatThrownBy(() -> scoreboards.scoreboard("c-no-such-contest", true))
+        assertThatThrownBy(() -> scoreboards.scoreboard(slug, false, Optional.empty())).isInstanceOf(ResourceNotFoundException.class);
+        assertThat(scoreboards.scoreboard(slug, true, Optional.empty()).rows()).extracting(r -> r.user().id()).containsExactly(alice);
+        assertThatThrownBy(() -> scoreboards.scoreboard("c-no-such-contest", true, Optional.empty()))
                 .isInstanceOf(ResourceNotFoundException.class);
     }
 
@@ -226,7 +227,7 @@ class ScoreboardServiceTest extends PostgresTest {
         em.flush();
         running();
 
-        ScoreboardResponse board = scoreboards.scoreboard(slug, false);
+        ScoreboardResponse board = scoreboards.scoreboard(slug, false, Optional.empty());
 
         assertThat(board.labels()).containsExactly("A");
         assertThat(board.rows()).extracting(r -> r.user().id(), ScoreboardRow::solved, ScoreboardRow::penalty,
@@ -256,7 +257,7 @@ class ScoreboardServiceTest extends PostgresTest {
         running();
 
         for (boolean editor : new boolean[] {false, true}) {
-            ScoreboardResponse board = scoreboards.scoreboard(slug, editor);
+            ScoreboardResponse board = scoreboards.scoreboard(slug, editor, Optional.empty());
 
             assertThat(board.labels()).as("editor=%s", editor).containsExactly("A", "C");
             assertThat(board.rows()).as("editor=%s", editor)
@@ -284,7 +285,7 @@ class ScoreboardServiceTest extends PostgresTest {
         when(users.byIds(anyCollection())).thenReturn(Map.of());
         running();
 
-        ScoreboardResponse board = scoreboards.scoreboard(slug, false);
+        ScoreboardResponse board = scoreboards.scoreboard(slug, false, Optional.empty());
 
         assertThat(board.rows()).extracting(r -> r.user().id(), ScoreboardRow::rank, ScoreboardRow::solved,
                         ScoreboardRow::penalty)
@@ -315,7 +316,7 @@ class ScoreboardServiceTest extends PostgresTest {
             });
             clock.set(T.plus(Duration.ofHours(1)));
 
-            ScoreboardResponse board = scoreboards.scoreboard(slug, false);
+            ScoreboardResponse board = scoreboards.scoreboard(slug, false, Optional.empty());
 
             assertThat(board.rows()).extracting(r -> r.user().username()).containsExactly("alice");
             assertThat(duringTheCall).as("transaction open, active connections").containsExactly(false, 0);
@@ -340,7 +341,7 @@ class ScoreboardServiceTest extends PostgresTest {
                 bob, profile(bob, "bob"), carol, profile(carol, "carol")));
         running();
 
-        ScoreboardResponse board = scoreboards.scoreboard(slug, false);
+        ScoreboardResponse board = scoreboards.scoreboard(slug, false, Optional.empty());
 
         assertThat(board.rows()).extracting(ScoreboardRow::rank, r -> r.user().username(), ScoreboardRow::solved)
                 .containsExactly(tuple(1, "alice", 1), tuple(2, "bob", 0), tuple(2, "carol", 0));
@@ -356,7 +357,7 @@ class ScoreboardServiceTest extends PostgresTest {
         when(users.byIds(anyCollection())).thenReturn(Map.of(alice, profile(alice, "alice")));
         running();
 
-        assertThat(scoreboards.scoreboard(slug, false).rows()).extracting(r -> r.user().username())
+        assertThat(scoreboards.scoreboard(slug, false, Optional.empty()).rows()).extracting(r -> r.user().username())
                 .containsExactly("alice");
     }
 
@@ -369,8 +370,8 @@ class ScoreboardServiceTest extends PostgresTest {
         when(users.byIds(anyCollection())).thenReturn(Map.of(alice, profile(alice, "alice"), bob, profile(bob, "bob")));
         em.clear();   // still before T
 
-        assertThat(scoreboards.scoreboard(slug, false).rows()).isEmpty();
-        assertThat(scoreboards.scoreboard(slug, true).rows()).extracting(ScoreboardRow::rank, ScoreboardRow::solved)
+        assertThat(scoreboards.scoreboard(slug, false, Optional.empty()).rows()).isEmpty();
+        assertThat(scoreboards.scoreboard(slug, true, Optional.empty()).rows()).extracting(ScoreboardRow::rank, ScoreboardRow::solved)
                 .containsExactly(tuple(1, 0), tuple(1, 0));
     }
 }

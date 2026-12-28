@@ -54,6 +54,19 @@ public class Contest extends BaseEntity {
     @Builder.Default
     private ContestEnrollment enrollment = ContestEnrollment.OPEN;
 
+    /** BCrypt; set for a PASSWORD contest only. Never leaves this service. */
+    @Column(length = 100)
+    private String passwordHash;
+
+    /** From here on contestants see the scoreboard as it stood, until {@link #unfrozenAt} is set. Null: no freeze. */
+    private Instant freezeAt;
+
+    private Instant unfrozenAt;
+
+    public boolean isFrozenAt(Instant now) {
+        return freezeAt != null && unfrozenAt == null && !freezeAt.isAfter(now);
+    }
+
     /** In contest order: label A at position 0, B at 1, and so on. */
     @OneToMany(mappedBy = "contest", cascade = CascadeType.ALL, orphanRemoval = true)
     @OrderBy("position")

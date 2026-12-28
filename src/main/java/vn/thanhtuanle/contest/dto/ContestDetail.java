@@ -13,9 +13,11 @@ import java.util.Map;
  * {@code contest:update} and {@code problem:update}; {@code problemCount} says how many there are either way, so
  * the page can tell "5 problems, hidden until the start" from a contest with none. {@code myProgress} is the
  * caller's progress by label, for the problems the caller has tried, and empty for an anonymous caller.
+ * {@code membersOnly}: this is a private contest the caller has not joined, so the description is left out too.
+ * {@code freezeAt} is when the scoreboard freezes (null: never); {@code frozen}, whether it is frozen now.
  */
 public record ContestDetail(String slug, String title, String description, Instant startsAt, Instant endsAt,
         ContestStatus status, ContestPhase phase, List<ContestProblemView> problems, int problemCount,
         Map<String, ProblemProgress> myProgress, Instant serverTime, ContestEnrollment enrollment, int enrolledCount,
-        boolean enrolled) {
+        boolean enrolled, boolean membersOnly, Instant freezeAt, boolean frozen) {
 }

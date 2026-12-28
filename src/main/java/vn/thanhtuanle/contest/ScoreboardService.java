@@ -8,7 +8,6 @@ import vn.thanhtuanle.common.enums.ProblemStatus;
 import vn.thanhtuanle.contest.dto.ScoreboardResponse;
 import vn.thanhtuanle.oj.common.identity.PublicUser;
 import vn.thanhtuanle.oj.common.identity.PublicUserClient;
-import vn.thanhtuanle.oj.common.web.error.ResourceNotFoundException;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -16,9 +15,11 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import vn.thanhtuanle.contest.enrollment.EnrollmentRepository;
+import vn.thanhtuanle.contest.enrollment.EnrollmentService;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -26,22 +27,23 @@ import java.util.stream.Collectors;
 /**
  * A contest's ICPC scoreboard ({@link Scoreboard}) over its score rows (Task 12), with usernames from identity.
  * "Editor" means {@code contest:update}, as for the detail: a DRAFT is a 404 for everyone else, and a contest that has
- * not started shows them its labels but no rows.
+ * not started shows them its labels but no rows. A private contest's board is for its members; a frozen one shows
+ * everyone but editors the board as it stood at the freeze.
  */
 @Service
 @RequiredArgsConstructor
 public class ScoreboardService {
 
-    private final ContestRepository contests;
     private final ContestScoreRepository scores;
     private final PublicUserClient publicUsers;
     private final EnrollmentRepository enrollments;
+    private final EnrollmentService access;
     private final PlatformTransactionManager transactionManager;
     private final Clock clock;
 
     /** What the database holds for one board: the contest's labels and the score rows of its current problems. */
     private record Board(Instant startsAt, List<String> labels, Map<UUID, String> labelByProblem, List<ScoreRow> rows,
-            Set<UUID> enrolled) {
+            Set<UUID> enrolled, boolean frozen) {
     }
 
     /**
@@ -49,20 +51,21 @@ public class ScoreboardService {
      * asked for the usernames after it (PublicUserClient caches them for 5 minutes and answers what it can when
      * identity fails), so a slow identity never holds a database connection.
      */
-    public ScoreboardResponse scoreboard(String slug, boolean editor) {
+    public ScoreboardResponse scoreboard(String slug, boolean editor, Optional<UUID> viewer) {
         TransactionTemplate readOnly = new TransactionTemplate(transactionManager);
         readOnly.setReadOnly(true);
-        Board board = readOnly.execute(tx -> read(slug, editor));
+        Board board = readOnly.execute(tx -> read(slug, editor, viewer));
         // Only the contestants the board lists (Task 13 review M1): one with only compile or system errors is not.
         Set<UUID> userIds = board.rows().stream().filter(Scoreboard::counts).map(ScoreRow::userId)
                 .collect(Collectors.toCollection(HashSet::new));
         userIds.addAll(board.enrolled());   // a REQUIRED contest's registered users, with or without a row
         if (userIds.isEmpty()) {
-            return new ScoreboardResponse(board.labels(), List.of());
+            return new ScoreboardResponse(board.labels(), List.of(), board.frozen());
         }
         Map<UUID, PublicUser> users = publicUsers.byIds(userIds);
         return new ScoreboardResponse(board.labels(),
-                Scoreboard.rank(board.startsAt(), board.labelByProblem(), board.rows(), users, board.enrolled()));
+                Scoreboard.rank(board.startsAt(), board.labelByProblem(), board.rows(), users, board.enrolled()),
+                board.frozen());
     }
 
     /**
@@ -71,10 +74,8 @@ public class ScoreboardService {
      * rows, for everyone, editors included, as the public detail and the list count leave it out: one board, the same
      * ranking for every viewer.
      */
-    private Board read(String slug, boolean editor) {
-        Contest contest = contests.findBySlug(slug)
-                .filter(c -> editor || c.getStatus() != ContestStatus.DRAFT)
-                .orElseThrow(() -> new ResourceNotFoundException("Contest not found: " + slug));
+    private Board read(String slug, boolean editor, Optional<UUID> viewer) {
+        Contest contest = access.requireAccess(slug, editor, viewer);
         List<String> labels = new ArrayList<>();
         Map<UUID, String> labelByProblem = new HashMap<>();
         contest.getProblems().stream()
@@ -84,15 +85,22 @@ public class ScoreboardService {
                     labels.add(String.valueOf(cp.getLabel()));
                     labelByProblem.put(cp.getProblem().getId(), String.valueOf(cp.getLabel()));
                 });
-        boolean upcoming = ContestPhase.of(contest.getStartsAt(), contest.getEndsAt(), clock.instant())
+        Instant now = clock.instant();
+        boolean frozen = contest.isFrozenAt(now);
+        boolean upcoming = ContestPhase.of(contest.getStartsAt(), contest.getEndsAt(), now)
                 == ContestPhase.UPCOMING;
         List<ScoreRow> rows = upcoming && !editor ? List.of()
-                : scores.findByContestId(contest.getId()).stream()
+                : scoreRows(contest, frozen && !editor).stream()
                         .filter(r -> labelByProblem.containsKey(r.problemId()))
                         .toList();
         // Registered users show from the start too (editors see them before it), zero rows included (design §4.2).
-        Set<UUID> enrolled = contest.getEnrollment() == ContestEnrollment.REQUIRED && !(upcoming && !editor)
+        Set<UUID> enrolled = contest.getEnrollment().needsRegistration() && !(upcoming && !editor)
                 ? enrollments.userIdsOf(contest.getId()) : Set.of();
-        return new Board(contest.getStartsAt(), labels, labelByProblem, rows, enrolled);
+        return new Board(contest.getStartsAt(), labels, labelByProblem, rows, enrolled, frozen);
+    }
+
+    private List<ScoreRow> scoreRows(Contest contest, boolean atFreeze) {
+        return atFreeze ? scores.findAtFreeze(contest.getId(), contest.getStartsAt(), contest.getFreezeAt())
+                : scores.findByContestId(contest.getId());
     }
 }

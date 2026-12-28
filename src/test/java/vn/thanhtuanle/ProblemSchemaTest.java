@@ -27,7 +27,7 @@ class ProblemSchemaTest extends PostgresTest {
     @Test
     void flywayBuildsTheWholeSchemaAndSeedsNothing() throws Exception {
         assertThat(jdbc.queryForList("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank",
-                String.class)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
+                String.class)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12");
         // The shared database already holds what other test classes wrote, in whatever order they ran: whether the
         // migrations seed anything is read from a database of their own.
         String url = freshDatabase("seed");
@@ -71,6 +71,28 @@ class ProblemSchemaTest extends PostgresTest {
                 .isEqualTo(7);
         assertThat(other.queryForObject("SELECT test_case_high_water FROM t_problems WHERE id = ?", Integer.class, empty))
                 .isZero();
+    }
+
+    /** Contests from before private contests and the freeze keep their kind, unfrozen and without a password. */
+    @Test
+    void v12KeepsTheContestsThereWere() throws Exception {
+        String url = freshDatabase("contests");
+        Flyway.configure().dataSource(url, PostgresTest.POSTGRES.getUsername(), PostgresTest.POSTGRES.getPassword())
+                .target("11").load().migrate();
+        JdbcTemplate other = jdbcAt(url);
+        for (String kind : new String[] {"OPEN", "REQUIRED"}) {
+            other.update("""
+                    INSERT INTO t_contests (id, slug, title, starts_at, ends_at, status, created_at, updated_at, enrollment)
+                    VALUES (?, ?, 'c', now(), now() + interval '1 hour', 'PUBLISHED', now(), now(), ?)""",
+                    UUID.randomUUID(), kind.toLowerCase(), kind);
+        }
+
+        Flyway.configure().dataSource(url, PostgresTest.POSTGRES.getUsername(), PostgresTest.POSTGRES.getPassword()).load().migrate();
+
+        assertThat(other.queryForList("""
+                SELECT enrollment FROM t_contests
+                WHERE password_hash IS NULL AND freeze_at IS NULL AND unfrozen_at IS NULL ORDER BY slug""", String.class))
+                .containsExactly("OPEN", "REQUIRED");
     }
 
     /** An empty database of its own in the shared container, for a migration run nothing else has touched. */

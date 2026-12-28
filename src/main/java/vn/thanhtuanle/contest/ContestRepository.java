@@ -17,6 +17,11 @@ import java.util.UUID;
 
 public interface ContestRepository extends JpaRepository<Contest, UUID>, JpaSpecificationExecutor<Contest> {
 
+    /** An INVITE contest is listed for editors and the users registered for it only. */
+    String LISTED_FOR = """
+            (:editor = TRUE OR c.enrollment <> vn.thanhtuanle.contest.ContestEnrollment.INVITE
+             OR EXISTS (SELECT 1 FROM Enrollment e WHERE e.key.contestId = c.id AND e.key.userId = :viewer))""";
+
     /** The contest with its problems, each with its problem row, in one query. */
     @EntityGraph(attributePaths = {"problems", "problems.problem"})
     Optional<Contest> findBySlug(String slug);
@@ -39,12 +44,18 @@ public interface ContestRepository extends JpaRepository<Contest, UUID>, JpaSpec
             @Param("problemSlug") String problemSlug);
 
     /** Contests of these statuses that have not ended at {@code now} (running or upcoming), the earliest start first. */
-    @Query("SELECT c FROM Contest c WHERE c.status IN :statuses AND c.endsAt > :now ORDER BY c.startsAt, c.slug")
+    @Query("SELECT c FROM Contest c WHERE c.status IN :statuses AND c.endsAt > :now AND " + LISTED_FOR
+            + " ORDER BY c.startsAt, c.slug")
     List<Contest> findNotEndedAt(@Param("statuses") Collection<ContestStatus> statuses, @Param("now") Instant now,
-            Pageable page);
+            @Param("viewer") UUID viewer, @Param("editor") boolean editor, Pageable page);
 
     /** Contests of these statuses that have ended at {@code now}, the latest end first. */
-    @Query("SELECT c FROM Contest c WHERE c.status IN :statuses AND c.endsAt <= :now ORDER BY c.endsAt DESC, c.slug")
+    @Query("SELECT c FROM Contest c WHERE c.status IN :statuses AND c.endsAt <= :now AND " + LISTED_FOR
+            + " ORDER BY c.endsAt DESC, c.slug")
     List<Contest> findEndedAt(@Param("statuses") Collection<ContestStatus> statuses, @Param("now") Instant now,
-            Pageable page);
+            @Param("viewer") UUID viewer, @Param("editor") boolean editor, Pageable page);
+
+    /** The contests whose scoreboard is frozen at {@code now} (see {@link Contest#isFrozenAt}). */
+    @Query("SELECT c.id FROM Contest c WHERE c.freezeAt <= :now AND c.unfrozenAt IS NULL")
+    List<UUID> findFrozenIds(@Param("now") Instant now);
 }

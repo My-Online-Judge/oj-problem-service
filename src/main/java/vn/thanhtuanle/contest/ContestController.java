@@ -7,9 +7,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -23,33 +20,33 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import vn.thanhtuanle.common.constant.Routes;
-import vn.thanhtuanle.common.security.Authorities;
 import vn.thanhtuanle.contest.enrollment.EnrollmentService;
+import vn.thanhtuanle.contest.dto.EnrollRequest;
 import vn.thanhtuanle.contest.dto.EnrollmentRow;
 import vn.thanhtuanle.contest.dto.EnrollmentState;
+import vn.thanhtuanle.contest.dto.InviteRequest;
+import vn.thanhtuanle.contest.dto.InviteResult;
 import vn.thanhtuanle.contest.dto.ContestDetail;
 import vn.thanhtuanle.contest.dto.ContestListResponse;
 import vn.thanhtuanle.contest.dto.ContestRequest;
 import vn.thanhtuanle.contest.dto.ContestSummary;
 import vn.thanhtuanle.contest.dto.ScoreboardResponse;
-import vn.thanhtuanle.oj.common.security.OjJwtDecoders;
 import vn.thanhtuanle.oj.common.web.error.ResourceAlreadyExistException;
 import vn.thanhtuanle.oj.common.web.payload.ApiResponse;
 import vn.thanhtuanle.problem.ProblemAccess;
 import vn.thanhtuanle.problem.dto.ProblemResponseDto;
 
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
+
+import static vn.thanhtuanle.contest.ContestCaller.isEditor;
+import static vn.thanhtuanle.contest.ContestCaller.viewer;
 
 @RestController
 @RequestMapping(Routes.CONTESTS)
 @RequiredArgsConstructor
 @Slf4j
 public class ContestController {
-
-    /** Who sees DRAFT contests; with problem:update too, also their problems, and problems before the start. */
-    static final String EDITOR_AUTHORITY = "contest:update";
 
     private final ContestService contests;
     private final ScoreboardService scoreboards;
@@ -58,7 +55,7 @@ public class ContestController {
     @GetMapping
     @Operation(summary = "Contests by phase: running, upcoming, past")
     public ApiResponse<ContestListResponse> list() {
-        return ApiResponse.success(contests.list(editor(), viewer()));
+        return ApiResponse.success(contests.list(isEditor(), viewer()));
     }
 
     @GetMapping("/all")
@@ -72,7 +69,7 @@ public class ContestController {
     @GetMapping("/{slug}")
     @Operation(summary = "A contest, with the caller's progress when signed in")
     public ApiResponse<ContestDetail> detail(@PathVariable String slug) {
-        return ApiResponse.success(contests.detail(slug, editor(), ProblemAccess.callerMayEdit(), viewer()));
+        return ApiResponse.success(contests.detail(slug, isEditor(), ProblemAccess.callerMayEdit(), viewer()));
     }
 
     @PostMapping
@@ -103,7 +100,7 @@ public class ContestController {
     @Operation(summary = "A contest's problem by label, once the contest has started")
     @PreAuthorize("isAuthenticated()")
     public ApiResponse<ProblemResponseDto> problem(@PathVariable String slug, @PathVariable String label) {
-        return ApiResponse.success(contests.problem(slug, label, editor() && ProblemAccess.callerMayEdit(), viewer()));
+        return ApiResponse.success(contests.problem(slug, label, isEditor() && ProblemAccess.callerMayEdit(), viewer()));
     }
 
     // ---- registration (contest enrollment design §4.3) ----------------------------------------------------------
@@ -111,15 +108,17 @@ public class ContestController {
     @PostMapping("/{slug}/enroll")
     @Operation(summary = "Register the caller for a contest that requires registration (idempotent)")
     @PreAuthorize("isAuthenticated()")
-    public ApiResponse<EnrollmentState> enroll(@PathVariable String slug) {
-        return ApiResponse.success(enrollments.enroll(slug, viewer().orElseThrow(), editor()));
+    public ApiResponse<EnrollmentState> enroll(@PathVariable String slug,
+            @Valid @RequestBody(required = false) EnrollRequest request) {
+        return ApiResponse.success(enrollments.enroll(slug, viewer().orElseThrow(), isEditor(),
+                request == null ? null : request.password()));
     }
 
     @DeleteMapping("/{slug}/enroll")
     @Operation(summary = "Withdraw the caller's registration, before the start (idempotent)")
     @PreAuthorize("isAuthenticated()")
     public ApiResponse<EnrollmentState> withdraw(@PathVariable String slug) {
-        return ApiResponse.success(enrollments.withdraw(slug, viewer().orElseThrow(), editor()));
+        return ApiResponse.success(enrollments.withdraw(slug, viewer().orElseThrow(), isEditor()));
     }
 
     @GetMapping("/{slug}/enrollments")
@@ -129,6 +128,13 @@ public class ContestController {
             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size,
             @RequestParam(required = false) String q) {
         return ApiResponse.success(enrollments.participants(slug, page, size, q));
+    }
+
+    @PostMapping("/{slug}/enrollments")
+    @Operation(summary = "Register users by username: all of them or none (contest managers)")
+    @PreAuthorize("hasAuthority('contest:update')")
+    public ApiResponse<InviteResult> invite(@PathVariable String slug, @Valid @RequestBody InviteRequest request) {
+        return ApiResponse.success(enrollments.invite(slug, request.usernames()));
     }
 
     @DeleteMapping("/{slug}/enrollments/{userId}")
@@ -142,7 +148,15 @@ public class ContestController {
     @GetMapping("/{slug}/scoreboard")
     @Operation(summary = "The ICPC scoreboard: solved, then penalty (minutes + 20 per wrong try); no rows before the start")
     public ApiResponse<ScoreboardResponse> scoreboard(@PathVariable String slug) {
-        return ApiResponse.success(scoreboards.scoreboard(slug, editor()));
+        return ApiResponse.success(scoreboards.scoreboard(slug, isEditor(), viewer()));
+    }
+
+    @PostMapping("/{slug}/unfreeze")
+    @Operation(summary = "Reveal the final scoreboard of a finished contest (contest managers)")
+    @PreAuthorize("hasAuthority('contest:update')")
+    public ApiResponse<Void> unfreeze(@PathVariable String slug) {
+        contests.unfreeze(slug);
+        return ApiResponse.success();
     }
 
     /** A taken slug is a conflict here; oj-common answers it with 400 everywhere else. */
@@ -151,21 +165,5 @@ public class ContestController {
     public ApiResponse<Void> handleSlugTaken(ResourceAlreadyExistException e) {
         log.warn("Contest create refused: {}", e.getMessage());
         return ApiResponse.error(HttpStatus.CONFLICT.value(), e.getMessage());
-    }
-
-    private static boolean editor() {
-        return Authorities.has(EDITOR_AUTHORITY);
-    }
-
-    /**
-     * The signed-in caller, from the access token only. A request without a usable token (none, or expired: the JWT
-     * filter is lenient), or a token without a uid, is anonymous here, where {@code CurrentUser.id()} would throw.
-     */
-    private static Optional<UUID> viewer() {
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth instanceof JwtAuthenticationToken token) {
-            return Optional.ofNullable(token.getToken().getClaimAsString(OjJwtDecoders.UID_CLAIM)).map(UUID::fromString);
-        }
-        return Optional.empty();
     }
 }

@@ -96,7 +96,8 @@ class ContestControllerSecurityTest {
 
     private static ContestDetail detail(String slug) {
         return new ContestDetail(slug, "Spring cup", null, START, START.plusSeconds(3 * 3600), ContestStatus.PUBLISHED,
-                ContestPhase.RUNNING, List.of(), 2, Map.of(), NOW, ContestEnrollment.OPEN, 0, false);
+                ContestPhase.RUNNING, List.of(), 2, Map.of(), NOW, ContestEnrollment.OPEN, 0, false,
+                false, null, false);
     }
 
     private static PageResponse<ContestSummary> page(String slug) {
@@ -174,15 +175,15 @@ class ContestControllerSecurityTest {
     @Test
     void theScoreboardIsPublic() throws Exception {
         UUID uid = UUID.randomUUID();
-        when(scoreboards.scoreboard("spring-cup", false)).thenReturn(new ScoreboardResponse(List.of("A"),
+        when(scoreboards.scoreboard("spring-cup", false, Optional.empty())).thenReturn(new ScoreboardResponse(List.of("A"),
                 List.of(new ScoreboardRow(1, new ScoreboardUser(uid, null, null), 1, 15,
-                        Map.of("A", new ProblemCell(true, 1, 15L))))));
+                        Map.of("A", new ProblemCell(true, 1, 15L)))), false));
         Jwt jwt = Jwt.withTokenValue("editor").header("alg", "RS256").subject("alice")
                 .claim(OjJwtDecoders.UID_CLAIM, uid.toString())
                 .claim(OjJwtAuthenticationFilter.AUTHORITIES_CLAIM, List.of("contest:update"))
                 .build();
         when(jwtDecoder.decode("editor")).thenReturn(jwt);
-        when(scoreboards.scoreboard("spring-cup", true)).thenReturn(new ScoreboardResponse(List.of("A"), List.of()));
+        when(scoreboards.scoreboard("spring-cup", true, Optional.of(uid))).thenReturn(new ScoreboardResponse(List.of("A"), List.of(), false));
 
         mockMvc.perform(get(CONTESTS + "/spring-cup/scoreboard"))
                 .andExpect(status().isOk())
@@ -195,8 +196,8 @@ class ContestControllerSecurityTest {
         mockMvc.perform(get(CONTESTS + "/spring-cup/scoreboard").header(HttpHeaders.AUTHORIZATION, "Bearer editor"))
                 .andExpect(status().isOk());
 
-        verify(scoreboards).scoreboard("spring-cup", false);
-        verify(scoreboards).scoreboard("spring-cup", true);
+        verify(scoreboards).scoreboard("spring-cup", false, Optional.empty());
+        verify(scoreboards).scoreboard("spring-cup", true, Optional.of(uid));
     }
 
     @Test
@@ -457,13 +458,13 @@ class ContestControllerSecurityTest {
     @Test
     void enrollAsAUserCallsTheServiceWithTheViewer() throws Exception {
         UUID uid = UUID.randomUUID();
-        when(enrollments.enroll("spring-cup", uid, false)).thenReturn(new EnrollmentState(true, 3));
+        when(enrollments.enroll("spring-cup", uid, false, null)).thenReturn(new EnrollmentState(true, 3));
 
         mockMvc.perform(post(CONTESTS + "/spring-cup/enroll").header("Authorization", bearer(uid)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.enrolled").value(true))
                 .andExpect(jsonPath("$.data.enrolledCount").value(3));
-        verify(enrollments).enroll("spring-cup", uid, false);
+        verify(enrollments).enroll("spring-cup", uid, false, null);
     }
 
     @Test
@@ -510,11 +511,51 @@ class ContestControllerSecurityTest {
     @Test
     void enrollmentRefusalsCarryTheirCode() throws Exception {
         UUID uid = UUID.randomUUID();
-        when(enrollments.enroll("spring-cup", uid, false)).thenThrow(new AppException(ErrorCode.ENROLLMENT_CLOSED));
+        when(enrollments.enroll("spring-cup", uid, false, null)).thenThrow(new AppException(ErrorCode.ENROLLMENT_CLOSED));
 
         mockMvc.perform(post(CONTESTS + "/spring-cup/enroll").header("Authorization", bearer(uid)))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("ENROLLMENT_CLOSED"))
                 .andExpect(jsonPath("$.message").value("Registration for this contest is closed"));
+    }
+
+    /** What a contest manager alone may do; a signed-in contestant gets a 403 and nothing is called. */
+    @Test
+    @WithMockUser(authorities = "problem:update")
+    void invitesAndTheRevealAreForContestManagers() throws Exception {
+        mockMvc.perform(post(CONTESTS + "/spring-cup/enrollments").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"usernames\": [\"alice\"]}")).andExpect(status().isForbidden());
+        mockMvc.perform(post(CONTESTS + "/spring-cup/unfreeze")).andExpect(status().isForbidden());
+        verifyNoInteractions(contests, enrollments);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "{\"usernames\": []}", "{\"usernames\": [\"\"]}", "{\"usernames\": [null]}",
+            "{\"usernames\": [\"a/b\"]}"})
+    @WithMockUser(authorities = "contest:update")
+    void aBadInviteIs400(String body) throws Exception {
+        mockMvc.perform(post(CONTESTS + "/spring-cup/enrollments").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(enrollments);
+    }
+
+    @Test
+    @WithMockUser(authorities = "contest:update")
+    void inviting101UsersIs400() throws Exception {
+        String names = java.util.stream.IntStream.range(0, 101).mapToObj(i -> "\"user" + i + "\"")
+                .collect(java.util.stream.Collectors.joining(","));
+        mockMvc.perform(post(CONTESTS + "/spring-cup/enrollments").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"usernames\": [" + names + "]}")).andExpect(status().isBadRequest());
+        verifyNoInteractions(enrollments);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\"password\": \"abc\"", "\"password\": \"mật khẩu\"", "\"freezeMinutes\": -1",
+            "\"freezeMinutes\": \"x\""})
+    @WithMockUser(authorities = "contest:create")
+    void aBadPasswordOrFreezeIs400(String field) throws Exception {
+        mockMvc.perform(post(CONTESTS).contentType(MediaType.APPLICATION_JSON)
+                .content(body("spring-cup").replaceFirst("\\{", "{" + field + ","))).andExpect(status().isBadRequest());
+        verifyNoInteractions(contests);
     }
 }

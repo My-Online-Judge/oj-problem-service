@@ -23,12 +23,15 @@ import java.util.UUID;
 @Repository
 public interface ProblemRepository extends JpaRepository<Problem, UUID>, JpaSpecificationExecutor<Problem> {
 
-    /** Per problem: every counted submission, and the accepted ones (SubmissionResult.ACCEPTED = 0). */
+    /**
+     * Per problem: every counted submission, and the accepted ones (SubmissionResult.ACCEPTED = 0). The view leaves out
+     * what a frozen scoreboard hides.
+     */
     String STATS_BY_PROBLEM = """
             SELECT problem_id,
                    SUM(submission_count) AS total,
                    SUM(CASE WHEN verdict = 0 THEN submission_count ELSE 0 END) AS accepted
-            FROM t_problem_stats
+            FROM v_public_problem_stats
             GROUP BY problem_id""";
 
     /** True for every problem ever created with this slug, deleted ones included: a slug is never reused. */
@@ -79,7 +82,7 @@ public interface ProblemRepository extends JpaRepository<Problem, UUID>, JpaSpec
               AND (:includeInactive = TRUE OR p.status = 1 /* ProblemStatus.ACTIVE */)
             """;
 
-    /** Every live problem with its submission totals (terminal verdicts only, from t_problem_stats). */
+    /** Every live problem with its submission totals (terminal verdicts only, from v_public_problem_stats). */
     @Query(value = """
             SELECT
                 p.*,
@@ -118,6 +121,6 @@ public interface ProblemRepository extends JpaRepository<Problem, UUID>, JpaSpec
             """, nativeQuery = true)
     Optional<ProblemStatisticProjection> findByProblemSlugWithStats(@Param("slug") String slug);
 
-    @Query(value = "SELECT verdict AS result, submission_count AS count FROM t_problem_stats WHERE problem_id = :problemId", nativeQuery = true)
+    @Query(value = "SELECT verdict AS result, submission_count AS count FROM v_public_problem_stats WHERE problem_id = :problemId", nativeQuery = true)
     List<ProblemStatisticsInfo> countSubmissionsByResult(@Param("problemId") UUID problemId);
 }

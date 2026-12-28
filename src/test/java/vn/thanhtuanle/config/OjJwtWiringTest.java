@@ -12,16 +12,15 @@ import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import vn.thanhtuanle.oj.common.security.OjJwtAuthenticationFilter;
 import vn.thanhtuanle.oj.common.security.OjJwtDecoders;
+import vn.thanhtuanle.support.PostgresTest;
 
 import java.time.Instant;
 import java.util.Date;
@@ -38,11 +37,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * differs: the decoder is keyed with a test key directly, because MockMvc has no identity-service
  * for the JWKS URL to reach.
  */
-@SpringBootTest
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
 @Import(OjJwtWiringTest.TestKeyDecoder.class)
-class OjJwtWiringTest {
+class OjJwtWiringTest extends PostgresTest {
 
     static final RSAKey KEY = generateKey();
 

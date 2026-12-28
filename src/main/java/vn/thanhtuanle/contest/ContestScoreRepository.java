@@ -5,7 +5,9 @@ import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -62,6 +64,34 @@ public class ContestScoreRepository {
                 SELECT user_id, problem_id, attempts_before_ac, accepted_at
                 FROM t_contest_scores WHERE contest_id = :contestId""",
                 Map.of("contestId", contestId), ROW);
+    }
+
+    /**
+     * The rows as {@link #RECOMPUTE} would have left them with only the verdicts submitted before {@code freezeAt}, by
+     * submit time and not by when the judge answered. A later try counts as pending, whatever its verdict, unless the
+     * problem was solved before the freeze.
+     */
+    public List<ScoreRow> findAtFreeze(UUID contestId, Instant startsAt, Instant freezeAt) {
+        return jdbc.query("""
+                WITH v AS (
+                    SELECT user_id, problem_id, last_status, submitted_at, submitted_at >= :freezeAt AS late,
+                           min(submitted_at) FILTER (WHERE last_status = 0 AND submitted_at < :freezeAt)
+                               OVER (PARTITION BY user_id, problem_id) AS first_ac
+                    FROM t_processed_verdicts
+                    WHERE contest_id = :contestId AND submitted_at >= :startsAt
+                )
+                SELECT user_id, problem_id, first_ac AS accepted_at,
+                       count(*) FILTER (WHERE NOT late AND last_status NOT IN (0, -2, 5)
+                                        AND (first_ac IS NULL OR submitted_at < first_ac)) AS attempts_before_ac,
+                       count(*) FILTER (WHERE late AND first_ac IS NULL) AS pending
+                FROM v GROUP BY user_id, problem_id, first_ac""",
+                Map.of("contestId", contestId, "startsAt", startsAt.atOffset(ZoneOffset.UTC),
+                        "freezeAt", freezeAt.atOffset(ZoneOffset.UTC)),
+                (rs, i) -> {
+                    ScoreRow row = ROW.mapRow(rs, i);
+                    return new ScoreRow(row.userId(), row.problemId(), row.attemptsBeforeAc(), row.acceptedAt(),
+                            rs.getInt("pending"));
+                });
     }
 
     public List<ScoreRow> findByContestAndUser(UUID contestId, UUID userId) {

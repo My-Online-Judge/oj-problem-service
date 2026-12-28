@@ -2,29 +2,27 @@ package vn.thanhtuanle.problem;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 import vn.thanhtuanle.common.enums.ProblemStatus;
 import vn.thanhtuanle.entity.Problem;
 import vn.thanhtuanle.problem.dto.ProblemStatisticProjection;
+import vn.thanhtuanle.support.PostgresTest;
 
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /** Deleted problems are hidden everywhere a user looks, yet their slug stays taken. */
-@SpringBootTest
-@ActiveProfiles("test")
 @Transactional
-class ProblemRepositorySoftDeleteTest {
+class ProblemRepositorySoftDeleteTest extends PostgresTest {
 
     @Autowired ProblemRepository problemRepository;
 
     private Problem save(String slug, ProblemStatus status) {
         return problemRepository.save(Problem.builder()
-                .title("soft-delete " + slug).problemSlug(slug).status(status.getValue()).build());
+                .title("soft-delete " + slug).problemSlug(slug).status(status.getValue())
+                .timeLimit(1000).memoryLimit(256L).build());
     }
 
     @Test
