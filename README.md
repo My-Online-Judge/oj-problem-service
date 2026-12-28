@@ -6,7 +6,7 @@ judge-api in sub-project 2b; the code kept its packages (`problem`, `testcase`).
 
 | Port | Purpose |
 |---|---|
-| 8000 | API — the api-gateway routes `/api/v1/problems/**` here; reads are public, changes need `problem:*` (a caller with none is refused before the body is read) |
+| 8000 | API — the api-gateway routes `/api/v1/problems/**`, `/api/v1/contests/**` and `/api/v1/audit/problem` (the log of admin writes, `audit:read`) here; reads are public, changes need `problem:*` (a caller with none is refused before the body is read) |
 | 9090 | internal gRPC `oj.problem.v1.ProblemInternal` (oj-common's `problem_internal.proto`) — oj-net only |
 | 8081 | actuator: `/actuator/health`, `/actuator/prometheus` (dev/prod profiles) |
 
