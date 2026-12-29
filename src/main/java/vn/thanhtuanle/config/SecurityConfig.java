@@ -37,6 +37,7 @@ public class SecurityConfig {
 
     private static final String[] PROBLEMS = {"/api/v1/problems", "/api/v1/problems/**"};
     private static final String[] CONTESTS = {"/api/v1/contests", "/api/v1/contests/**"};
+    private static final String LEADERBOARD = "/api/v1/leaderboard";
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
@@ -55,6 +56,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.HEAD, PROBLEMS).permitAll()
                         .requestMatchers(HttpMethod.GET, CONTESTS).permitAll()
                         .requestMatchers(HttpMethod.HEAD, CONTESTS).permitAll()
+                        .requestMatchers(HttpMethod.GET, LEADERBOARD).permitAll()
+                        .requestMatchers(HttpMethod.HEAD, LEADERBOARD).permitAll()
                         // @PreAuthorize names each write's exact permission, but runs after an upload (up to 55 MB) is
                         // on disk: a caller who can write no problem at all is refused here, before the body is read.
                         .requestMatchers(PROBLEMS)

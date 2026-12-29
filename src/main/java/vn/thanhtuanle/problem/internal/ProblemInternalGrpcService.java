@@ -7,6 +7,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import vn.thanhtuanle.contest.ContestService;
 import vn.thanhtuanle.contest.enrollment.EnrollmentService;
+import vn.thanhtuanle.contest.virtual.VirtualRunService;
 import vn.thanhtuanle.oj.common.grpc.ProblemRpcReasons;
 import vn.thanhtuanle.oj.common.grpc.problem.v1.GetJudgeSpecRequest;
 import vn.thanhtuanle.oj.common.grpc.problem.v1.GetSampleTestCasesRequest;
@@ -44,30 +45,38 @@ public class ProblemInternalGrpcService extends ProblemInternalGrpc.ProblemInter
     private final TestCaseBundleStore bundleStore;
     private final ContestService contests;
     private final EnrollmentService enrollments;
+    private final VirtualRunService virtualRuns;
 
     @Override
     public void getJudgeSpec(GetJudgeSpecRequest request, StreamObserver<JudgeSpec> responseObserver) {
         String slug = request.getProblemSlug();
         // A named contest is checked first: the answer is the same whether or not the problem exists.
         Optional<UUID> contestId = Optional.empty();
+        boolean virtual = false;
         if (!request.getContestSlug().isEmpty()) {
             contestId = contests.runningContestId(request.getContestSlug(), slug);
-            if (contestId.isEmpty()) {
+            // The submitter's virtual run of a finished contest: taken as practice, so the answer names no contest.
+            virtual = contestId.isEmpty() && userId(request).filter(u ->
+                    virtualRuns.takes(request.getContestSlug(), slug, u)).isPresent();
+            if (contestId.isEmpty() && !virtual) {
                 responseObserver.onError(Status.FAILED_PRECONDITION.withDescription("Contest is not running")
                         .asRuntimeException(ProblemRpcReasons.contestNotRunning()));
                 return;
             }
             // A contest that requires registration takes only registered submitters (contest enrollment design
             // §4.4): no user (a rejudge never names one), an unknown id or a stranger is refused with its own reason.
-            if (contests.requiresEnrollment(contestId.get()) && !enrolled(request.getUserId(), contestId.get())) {
+            if (contestId.isPresent() && contests.requiresEnrollment(contestId.get())
+                    && !enrolled(request, contestId.get())) {
                 responseObserver.onError(Status.FAILED_PRECONDITION.withDescription("Not enrolled in contest")
                         .asRuntimeException(ProblemRpcReasons.notEnrolled()));
                 return;
             }
         }
         Optional<InternalProblemQueries.ProblemLimits> problem = queries.liveProblem(slug);
-        // An INACTIVE problem is served to its editors and rejudges (allow_inactive), and inside its running contest.
-        if (problem.isEmpty() || (!problem.get().active() && !request.getAllowInactive() && contestId.isEmpty())) {
+        // An INACTIVE problem is served to its editors and rejudges (allow_inactive), and inside its running contest or a virtual
+        // run of it.
+        if (problem.isEmpty() || (!problem.get().active() && !request.getAllowInactive() && contestId.isEmpty()
+                && !virtual)) {
             responseObserver.onError(Status.NOT_FOUND.withDescription("Problem not found: " + slug).asRuntimeException());
             return;
         }
@@ -153,14 +162,16 @@ public class ProblemInternalGrpcService extends ProblemInternalGrpc.ProblemInter
         responseObserver.onCompleted();
     }
 
-    private boolean enrolled(String userId, UUID contestId) {
-        if (userId == null || userId.isEmpty()) {
-            return false;
-        }
+    private boolean enrolled(GetJudgeSpecRequest request, UUID contestId) {
+        return userId(request).filter(u -> enrollments.isEnrolled(contestId, u)).isPresent();
+    }
+
+    /** The submitter, or empty when the request names none or no UUID. */
+    private static Optional<UUID> userId(GetJudgeSpecRequest request) {
         try {
-            return enrollments.isEnrolled(contestId, UUID.fromString(userId));
+            return Optional.of(UUID.fromString(request.getUserId()));
         } catch (IllegalArgumentException notAUuid) {
-            return false;
+            return Optional.empty();
         }
     }
 }

@@ -61,4 +61,16 @@ public interface ProcessedVerdictRepository extends JpaRepository<ProcessedVerdi
     int attachContest(@Param("submissionId") UUID submissionId, @Param("contestId") UUID contestId,
                       @Param("userId") UUID userId, @Param("problemId") UUID problemId,
                       @Param("submittedAt") Instant submittedAt);
+
+    /**
+     * Puts the submitter, problem and submit time on a practice submission's row: the leaderboard and virtual contests
+     * read them there. A row {@link #attachContest} wrote stays as it is.
+     */
+    @Modifying(flushAutomatically = true)
+    @Query(value = """
+            UPDATE t_processed_verdicts
+            SET user_id = :userId, problem_id = :problemId, submitted_at = :submittedAt
+            WHERE submission_id = :submissionId AND contest_id IS NULL""", nativeQuery = true)
+    void attachSubmitter(@Param("submissionId") UUID submissionId, @Param("userId") UUID userId,
+                         @Param("problemId") UUID problemId, @Param("submittedAt") Instant submittedAt);
 }

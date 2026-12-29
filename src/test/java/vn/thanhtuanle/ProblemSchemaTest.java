@@ -27,7 +27,7 @@ class ProblemSchemaTest extends PostgresTest {
     @Test
     void flywayBuildsTheWholeSchemaAndSeedsNothing() throws Exception {
         assertThat(jdbc.queryForList("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank",
-                String.class)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12");
+                String.class)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13");
         // The shared database already holds what other test classes wrote, in whatever order they ran: whether the
         // migrations seed anything is read from a database of their own.
         String url = freshDatabase("seed");
@@ -93,6 +93,23 @@ class ProblemSchemaTest extends PostgresTest {
                 SELECT enrollment FROM t_contests
                 WHERE password_hash IS NULL AND freeze_at IS NULL AND unfrozen_at IS NULL ORDER BY slug""", String.class))
                 .containsExactly("OPEN", "REQUIRED");
+    }
+
+    /** V13 only adds: verdicts from before it stay as they were, and a practice one still names nobody. */
+    @Test
+    void v13KeepsTheVerdictsThereWere() throws Exception {
+        String url = freshDatabase("verdicts");
+        Flyway.configure().dataSource(url, PostgresTest.POSTGRES.getUsername(), PostgresTest.POSTGRES.getPassword())
+                .target("12").load().migrate();
+        JdbcTemplate other = jdbcAt(url);
+        other.update("INSERT INTO t_processed_verdicts (submission_id, processed_at, last_status) VALUES (?, now(), 0)",
+                UUID.randomUUID());
+
+        Flyway.configure().dataSource(url, PostgresTest.POSTGRES.getUsername(), PostgresTest.POSTGRES.getPassword()).load().migrate();
+
+        assertThat(other.queryForObject("SELECT count(*) FROM t_processed_verdicts WHERE user_id IS NULL AND last_status = 0",
+                Integer.class)).isEqualTo(1);
+        assertThat(other.queryForObject("SELECT count(*) FROM t_virtual_runs", Integer.class)).isZero();
     }
 
     /** An empty database of its own in the shared container, for a migration run nothing else has touched. */

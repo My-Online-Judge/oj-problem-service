@@ -23,6 +23,7 @@ import vn.thanhtuanle.contest.ContestService;
 import vn.thanhtuanle.contest.ContestEnrollment;
 import vn.thanhtuanle.contest.ContestStatus;
 import vn.thanhtuanle.contest.dto.ContestRequest;
+import vn.thanhtuanle.contest.virtual.VirtualRunService;
 import vn.thanhtuanle.entity.Problem;
 import vn.thanhtuanle.oj.common.grpc.ProblemRpcReasons;
 import vn.thanhtuanle.oj.common.grpc.ServiceTokenClientInterceptor;
@@ -75,6 +76,7 @@ class ProblemInternalGrpcContestTest {
     @Autowired EnrollmentService enrollmentService;
     @Autowired MutableClock clock;
     @MockitoBean TestCaseBundleStore bundleStore;
+    @MockitoBean VirtualRunService virtualRuns; // its rules: VirtualContestTest, on Postgres
     @Value("${oj.rpc.token}") String token;
 
     private ManagedChannel channel;
@@ -157,6 +159,25 @@ class ProblemInternalGrpcContestTest {
         clock.set(END.plus(Duration.ofMinutes(5)));
 
         assertNotRunning(refusal(p, c));
+    }
+
+    @Test
+    void aVirtualRunOfAnEndedContestIsJudgedAsPracticeForItsOwnUserOnly() {
+        String p = problem(ProblemStatus.INACTIVE);
+        String c = contest(ContestStatus.PUBLISHED, p);
+        UUID alice = UUID.randomUUID();
+        clock.set(END.plus(Duration.ofDays(1)));
+        when(virtualRuns.takes(c, p, alice)).thenReturn(true);
+        GetJudgeSpecRequest hers = GetJudgeSpecRequest.newBuilder().setProblemSlug(p).setContestSlug(c)
+                .setUserId(alice.toString()).build();
+
+        JudgeSpec spec = stub.getJudgeSpec(hers);
+
+        assertThat(spec.getTimeLimitMs()).isEqualTo(1500);
+        assertThat(spec.getContestId()).as("it never counts in the contest").isEmpty();
+        assertNotRunning(refusal(p, c)); // no user_id
+        assertNotRunning(catchThrowableOfType(StatusRuntimeException.class, () -> stub.getJudgeSpec(
+                hers.toBuilder().setUserId(UUID.randomUUID().toString()).build())));
     }
 
     @Test

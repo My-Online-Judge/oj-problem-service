@@ -5,17 +5,24 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import vn.thanhtuanle.common.enums.ProblemStatus;
+import vn.thanhtuanle.common.exception.ErrorCode;
 import vn.thanhtuanle.contest.dto.ScoreboardResponse;
+import vn.thanhtuanle.contest.dto.ScoreboardRow;
 import vn.thanhtuanle.oj.common.identity.PublicUser;
 import vn.thanhtuanle.oj.common.identity.PublicUserClient;
+import vn.thanhtuanle.oj.common.web.error.AppException;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import vn.thanhtuanle.contest.enrollment.EnrollmentRepository;
 import vn.thanhtuanle.contest.enrollment.EnrollmentService;
+import vn.thanhtuanle.contest.virtual.VirtualRun;
+import vn.thanhtuanle.contest.virtual.VirtualRunRepository;
+import vn.thanhtuanle.contest.virtual.VirtualRunService;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -38,6 +45,8 @@ public class ScoreboardService {
     private final PublicUserClient publicUsers;
     private final EnrollmentRepository enrollments;
     private final EnrollmentService access;
+    private final VirtualRunService virtualRuns;
+    private final VirtualRunRepository virtualScores;
     private final PlatformTransactionManager transactionManager;
     private final Clock clock;
 
@@ -54,7 +63,46 @@ public class ScoreboardService {
     public ScoreboardResponse scoreboard(String slug, boolean editor, Optional<UUID> viewer) {
         TransactionTemplate readOnly = new TransactionTemplate(transactionManager);
         readOnly.setReadOnly(true);
-        Board board = readOnly.execute(tx -> read(slug, editor, viewer));
+        return toResponse(readOnly.execute(tx -> read(slug, editor, viewer)));
+    }
+
+    /**
+     * The official board as it stood when the contest was as old as the caller's virtual run is now (its final state
+     * once the run is over), and the run's own row at the place it would take. The official ranks do not move.
+     */
+    public ScoreboardResponse virtualScoreboard(String slug, boolean editor, UUID userId) {
+        TransactionTemplate readOnly = new TransactionTemplate(transactionManager);
+        readOnly.setReadOnly(true);
+        VirtualBoard board = readOnly.execute(tx -> readVirtual(slug, editor, userId));
+        ScoreboardResponse official = toResponse(board.official());
+        ScoreboardRow own = Scoreboard.rank(board.run().startedAt(), board.official().labelByProblem(), board.scores(),
+                publicUsers.byIds(Set.of(userId)), Set.of(userId)).get(0);
+        return new ScoreboardResponse(official.labels(), Scoreboard.withVirtual(official.rows(), own), false);
+    }
+
+    private record VirtualBoard(Board official, VirtualRun run, List<ScoreRow> scores) {
+    }
+
+    private VirtualBoard readVirtual(String slug, boolean editor, UUID userId) {
+        Contest contest = access.requireAccess(slug, editor, Optional.of(userId));
+        VirtualRun run = virtualRuns.of(contest, Optional.of(userId))
+                .orElseThrow(() -> new AppException(ErrorCode.VIRTUAL_CONTEST_NOT_STARTED));
+        Board board = read(slug, editor, Optional.of(userId));
+        Instant now = clock.instant();
+        if (run.isRunningAt(now)) {
+            Instant sameMoment = contest.getStartsAt().plus(Duration.between(run.startedAt(), now));
+            List<ScoreRow> then = scores.findAtFreeze(contest.getId(), contest.getStartsAt(), sameMoment).stream()
+                    .filter(r -> board.labelByProblem().containsKey(r.problemId()))
+                    // Tries after that moment have not happened yet: not pending, absent.
+                    .map(r -> new ScoreRow(r.userId(), r.problemId(), r.attemptsBeforeAc(), r.acceptedAt()))
+                    .toList();
+            return new VirtualBoard(new Board(board.startsAt(), board.labels(), board.labelByProblem(), then,
+                    board.enrolled(), false), run, virtualScores.scores(userId, run, board.labelByProblem().keySet()));
+        }
+        return new VirtualBoard(board, run, virtualScores.scores(userId, run, board.labelByProblem().keySet()));
+    }
+
+    private ScoreboardResponse toResponse(Board board) {
         // Only the contestants the board lists (Task 13 review M1): one with only compile or system errors is not.
         Set<UUID> userIds = board.rows().stream().filter(Scoreboard::counts).map(ScoreRow::userId)
                 .collect(Collectors.toCollection(HashSet::new));
