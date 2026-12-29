@@ -25,6 +25,8 @@ public enum ErrorCode implements ErrorCodeSpec {
     CONTEST_FREEZE_LOCKED("The scoreboard freeze can no longer change: it has begun or the contest has ended", HttpStatus.CONFLICT),
     CONTEST_NOT_FROZEN("This contest has no scoreboard freeze", HttpStatus.CONFLICT),
     CONTEST_NOT_ENDED("The scoreboard can be revealed once the contest has ended", HttpStatus.CONFLICT),
+    VIRTUAL_CONTEST_CLOSED("A virtual contest can start once the contest has ended and its scoreboard is final", HttpStatus.CONFLICT),
+    VIRTUAL_CONTEST_NOT_STARTED("You have no virtual run of this contest", HttpStatus.NOT_FOUND),
     // Announcements and questions.
     QUESTIONS_CLOSED("Questions are open while the contest runs, to its contestants", HttpStatus.CONFLICT),
     TOO_MANY_OPEN_QUESTIONS("You have 5 questions waiting for an answer already", HttpStatus.CONFLICT),

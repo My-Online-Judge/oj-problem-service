@@ -43,6 +43,7 @@ import java.util.TreeMap;
 import vn.thanhtuanle.contest.enrollment.ContestPasswords;
 import vn.thanhtuanle.contest.enrollment.EnrollmentRepository;
 import vn.thanhtuanle.contest.enrollment.EnrollmentService;
+import vn.thanhtuanle.contest.virtual.VirtualRunService;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -73,6 +74,7 @@ public class ContestService {
     private final ContestScoreRepository scores;
     private final EnrollmentRepository enrollments;
     private final EnrollmentService enrollmentService;
+    private final VirtualRunService virtualRuns;
     private final ProblemRepository problems;
     private final ProblemService problemService;
     private final Clock clock;
@@ -502,11 +504,12 @@ public class ContestService {
         int problemCount = contestProblems.countByContestIds(List.of(contest.getId())).stream()
                 .findFirst().map(c -> (int) c.getProblems()).orElse(0);
         boolean membersOnly = !enrollmentService.mayEnter(contest, viewer, editor);
-        return new ContestDetail(contest.getSlug(), contest.getTitle(),
+        return new ContestDetail(contest.getId(), contest.getSlug(), contest.getTitle(),
                 membersOnly ? null : contest.getDescription(), contest.getStartsAt(),
                 contest.getEndsAt(), contest.getStatus(), phase, views, problemCount, progress, now,
                 contest.getEnrollment(), registrations.count(contest.getId()), registrations.enrolled(contest.getId()),
-                membersOnly, contest.getFreezeAt(), contest.isFrozenAt(now));
+                membersOnly, contest.getFreezeAt(), contest.isFrozenAt(now),
+                virtualRuns.of(contest, viewer).orElse(null));
     }
 
     /** The viewer's score rows by label, for the problems shown. */

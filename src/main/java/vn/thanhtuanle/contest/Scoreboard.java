@@ -112,6 +112,19 @@ public final class Scoreboard {
         return ranked;
     }
 
+    /** {@code official} with a virtual run's row where it would rank, below its equals; no other rank changes. */
+    static List<ScoreboardRow> withVirtual(List<ScoreboardRow> official, ScoreboardRow own) {
+        int better = (int) official.stream().filter(r -> isAhead(r, own)).count();
+        int notWorse = (int) official.stream().filter(r -> !isAhead(own, r)).count();
+        List<ScoreboardRow> rows = new ArrayList<>(official);
+        rows.add(notWorse, new ScoreboardRow(better + 1, own.user(), own.solved(), own.penalty(), own.problems(), true));
+        return rows;
+    }
+
+    private static boolean isAhead(ScoreboardRow a, ScoreboardRow b) {
+        return a.solved() != b.solved() ? a.solved() > b.solved() : a.penalty() < b.penalty();
+    }
+
     /** Whether the row counts: solved, or tries counted or pending. Only compile or system errors (0, no AC) do not. */
     static boolean counts(ScoreRow row) {
         return row.acceptedAt() != null || row.attemptsBeforeAc() > 0 || row.pending() > 0;

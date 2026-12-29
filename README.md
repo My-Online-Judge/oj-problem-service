@@ -6,7 +6,7 @@ judge-api in sub-project 2b; the code kept its packages (`problem`, `testcase`).
 
 | Port | Purpose |
 |---|---|
-| 8000 | API — the api-gateway routes `/api/v1/problems/**`, `/api/v1/contests/**` and `/api/v1/audit/problem` (the log of admin writes, `audit:read`) here; reads are public, changes need `problem:*` (a caller with none is refused before the body is read) |
+| 8000 | API — the api-gateway routes `/api/v1/problems/**`, `/api/v1/contests/**`, `/api/v1/leaderboard` and `/api/v1/audit/problem` (the log of admin writes, `audit:read`) here; reads are public, changes need `problem:*` (a caller with none is refused before the body is read) |
 | 9090 | internal gRPC `oj.problem.v1.ProblemInternal` (oj-common's `problem_internal.proto`) — oj-net only |
 | 8081 | actuator: `/actuator/health`, `/actuator/prometheus` (dev/prod profiles) |
 
@@ -21,7 +21,8 @@ it is reached over https and its certificate is verified against the `oj` bundle
 Internal API: `GetJudgeSpec` (NOT_FOUND for an unknown or deleted slug, FAILED_PRECONDITION when no
 bundle is published, UNAVAILABLE when MinIO cannot be read; with a `contest_slug`, a spec with `contest_id` only
 while that PUBLISHED contest runs and contains the problem, INACTIVE included, else FAILED_PRECONDITION with the
-trailer `oj-reason: CONTEST_NOT_RUNNING`), `GetSampleTestCases` (sample cases only; deleted problems included;
+trailer `oj-reason: CONTEST_NOT_RUNNING`; a finished contest is taken as running, with an empty `contest_id`, while
+`user_id` has a virtual contest of it going on), `GetSampleTestCases` (sample cases only; deleted problems included;
 unknown id → empty), `ListVisibleSlugs` (which of at most 100 slugs are ACTIVE; more → INVALID_ARGUMENT) and
 `ListFrozenContests` (the contests whose scoreboard is frozen now; oj-common 0.13.0).
 Under the `tls` profile callers authenticate by client
@@ -67,6 +68,19 @@ it begins (then 409 `CONTEST_FREEZE_LOCKED`). Contestants then see the board as 
 with a `pending` count of later tries; managers see the real one. It stays so after the end until
 `POST …/unfreeze` (`contest:update`, 409 before the end), which cannot be undone. While a contest is frozen, the verdicts
 the board hides are also left out of the problems' public statistics (`v_public_problem_stats`), for managers too.
+
+Virtual contests (V13): `POST …/virtual` starts a finished contest against the caller's own clock, for as long as the
+contest lasted, or answers the run still going; after a finished run it starts a new one in its place (no history). It
+needs a PUBLISHED contest that is over and not frozen (409 `VIRTUAL_CONTEST_CLOSED`) and, in a private one, a
+registered user, managers included (403 `CONTEST_MEMBERS_ONLY`; an INVITE contest is a 404 to strangers). The
+submissions are practice: they carry no contest, so the official board, the freeze and the contestants' progress never
+see them. `GET …/virtual/scoreboard` is the official board as it stood the same time into the contest, plus the
+caller's own row with `virtual: true`: the official ranks do not move, and nobody else sees that row. The contest
+detail carries the caller's `virtualRun`. Practice submissions from before V13 name no user, so they never score.
+
+Leaderboard: `GET /api/v1/leaderboard?page&size` (public) ranks users by ACTIVE problems solved, each counted once, in
+practice and in contests; equal counts share a rank. Results a freeze hides count once they are revealed. It is read at
+most once a minute per instance. Practice submissions judged before V13 are not counted, until a rejudge names their user.
 
 Checkers: `PUT/GET/DELETE /problems/{slug}/checker` (`problem:update`) store a C++ checker under its version, at
 `sources/<slug>/spj-<sha256 hex>.cpp`, and republish the bundle with `"spj": true`; the row's `spj` and `spj_version`

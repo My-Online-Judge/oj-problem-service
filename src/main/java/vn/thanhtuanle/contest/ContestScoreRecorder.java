@@ -16,7 +16,8 @@ import java.util.UUID;
  * ({@code ProblemStatsRecorder}), which has already written the submission's {@code t_processed_verdicts} row with its
  * current verdict. A contest verdict puts its contest, submitter, problem and submit time on that row, and the
  * submitter's score on the problem is then recomputed from all such rows. So a duplicate changes nothing, the order of
- * delivery does not matter, and a rejudge is one more recompute, even one sent without its contest fields.
+ * delivery does not matter, and a rejudge is one more recompute, even one sent without its contest fields. A practice
+ * verdict only notes its submitter, problem and submit time on that row, for the leaderboard and virtual contests.
  */
 @Service
 @RequiredArgsConstructor
@@ -29,6 +30,9 @@ public class ContestScoreRecorder {
     @Transactional(propagation = Propagation.MANDATORY)
     public void onVerdict(SubmissionVerdictRecorded e) {
         if (e.contestId() == null) {
+            if (e.userId() != null && e.submittedAt() != null) {
+                processedVerdicts.attachSubmitter(e.submissionId(), e.userId(), e.problemId(), e.submittedAt());
+            }
             recomputeAttached(e.submissionId());
             return;
         }

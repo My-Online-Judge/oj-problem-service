@@ -21,6 +21,8 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import vn.thanhtuanle.common.constant.Routes;
 import vn.thanhtuanle.contest.enrollment.EnrollmentService;
+import vn.thanhtuanle.contest.virtual.VirtualRun;
+import vn.thanhtuanle.contest.virtual.VirtualRunService;
 import vn.thanhtuanle.contest.dto.EnrollRequest;
 import vn.thanhtuanle.contest.dto.EnrollmentRow;
 import vn.thanhtuanle.contest.dto.EnrollmentState;
@@ -51,6 +53,7 @@ public class ContestController {
     private final ContestService contests;
     private final ScoreboardService scoreboards;
     private final EnrollmentService enrollments;
+    private final VirtualRunService virtualRuns;
 
     @GetMapping
     @Operation(summary = "Contests by phase: running, upcoming, past")
@@ -149,6 +152,20 @@ public class ContestController {
     @Operation(summary = "The ICPC scoreboard: solved, then penalty (minutes + 20 per wrong try); no rows before the start")
     public ApiResponse<ScoreboardResponse> scoreboard(@PathVariable String slug) {
         return ApiResponse.success(scoreboards.scoreboard(slug, isEditor(), viewer()));
+    }
+
+    @PostMapping("/{slug}/virtual")
+    @Operation(summary = "Start the caller's virtual contest, or answer the one going on (finished contests)")
+    @PreAuthorize("isAuthenticated()")
+    public ApiResponse<VirtualRun> startVirtual(@PathVariable String slug) {
+        return ApiResponse.success(virtualRuns.start(slug, viewer().orElseThrow(), isEditor()));
+    }
+
+    @GetMapping("/{slug}/virtual/scoreboard")
+    @Operation(summary = "The scoreboard as it stood this far into the contest, with the caller's virtual run on it")
+    @PreAuthorize("isAuthenticated()")
+    public ApiResponse<ScoreboardResponse> virtualScoreboard(@PathVariable String slug) {
+        return ApiResponse.success(scoreboards.virtualScoreboard(slug, isEditor(), viewer().orElseThrow()));
     }
 
     @PostMapping("/{slug}/unfreeze")

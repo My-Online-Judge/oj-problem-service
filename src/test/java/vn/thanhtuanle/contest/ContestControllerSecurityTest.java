@@ -21,6 +21,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import vn.thanhtuanle.common.exception.ErrorCode;
 import vn.thanhtuanle.config.SecurityConfig;
 import vn.thanhtuanle.contest.enrollment.EnrollmentService;
+import vn.thanhtuanle.contest.virtual.VirtualRunService;
 import vn.thanhtuanle.contest.dto.EnrollmentRow;
 import vn.thanhtuanle.contest.dto.EnrollmentState;
 import vn.thanhtuanle.contest.dto.ContestDetail;
@@ -83,6 +84,8 @@ class ContestControllerSecurityTest {
     @MockitoBean
     private EnrollmentService enrollments;
     @MockitoBean
+    private VirtualRunService virtualRuns;
+    @MockitoBean
     private JwtDecoder jwtDecoder;
     @MockitoBean
     private UserDetailsService userDetailsService;
@@ -95,9 +98,9 @@ class ContestControllerSecurityTest {
     }
 
     private static ContestDetail detail(String slug) {
-        return new ContestDetail(slug, "Spring cup", null, START, START.plusSeconds(3 * 3600), ContestStatus.PUBLISHED,
+        return new ContestDetail(UUID.randomUUID(), slug, "Spring cup", null, START, START.plusSeconds(3 * 3600), ContestStatus.PUBLISHED,
                 ContestPhase.RUNNING, List.of(), 2, Map.of(), NOW, ContestEnrollment.OPEN, 0, false,
-                false, null, false);
+                false, null, false, null);
     }
 
     private static PageResponse<ContestSummary> page(String slug) {
@@ -105,6 +108,13 @@ class ContestControllerSecurityTest {
                 .data(List.of(new ContestSummary(slug, "Spring cup", START, START.plusSeconds(3 * 3600),
                         ContestStatus.DRAFT, ContestPhase.UPCOMING, 2, ContestEnrollment.OPEN, 0, false)))
                 .page(0).size(20).totalElements(1).totalPages(1).hasPrev(false).hasNext(false).build();
+    }
+
+    @Test
+    void virtualContestsAreForSignedInUsers() throws Exception {
+        mockMvc.perform(post(CONTESTS + "/spring-cup/virtual")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get(CONTESTS + "/spring-cup/virtual/scoreboard")).andExpect(status().isUnauthorized());
+        verifyNoInteractions(virtualRuns, scoreboards);
     }
 
     @Test
