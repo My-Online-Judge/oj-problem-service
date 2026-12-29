@@ -30,7 +30,7 @@
 		<!-- OkHttp 5 (under MinIO 9) is built with Kotlin 2.2; Spring Boot's managed stdlib (1.9) is too old for it. -->
 		<kotlin.version>2.2.21</kotlin.version>
 		<java.version>17</java.version>
-		<org.mapstruct.version>1.6.3</org.mapstruct.version>
+		<org.mapstruct.version>1.7.0</org.mapstruct.version>
 		<!-- The last Spring gRPC line on Boot 3.5; it manages grpc 1.76.0 / protobuf 4.32.1. -->
 		<spring-grpc.version>0.12.0</spring-grpc.version>
 		<!-- The protobuf runtime must not be older than the version oj-common generates its stubs with (its
@@ -95,7 +95,7 @@
 		<dependency>
 			<groupId>org.springdoc</groupId>
 			<artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
-			<version>2.10.2</version>
+			<version>2.10.3</version>
 		</dependency>
 
 		<!-- Security-->
