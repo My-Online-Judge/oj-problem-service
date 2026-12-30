@@ -24,8 +24,9 @@ import java.util.HexFormat;
 import java.util.Optional;
 
 /**
- * A problem's checker (special judge): a C++ program that qduoj runs as {@code spj <input_file> <user_output_file>},
- * exit code 0 for Accepted and 1 for Wrong Answer. The problem row says that it has one ({@code spj}) and which
+ * A problem's checker (special judge): a C++ program that the sandbox runs as
+ * {@code spj <input_file> <user_output_file> <answer_file>}, exit code 0 for Accepted and 1 for Wrong Answer. It may
+ * include {@code testlib.h}, which the sandbox has. The problem row says that it has one ({@code spj}) and which
  * ({@code spj_version}, the sha256 hex of the source). The source is stored next to the test cases under its version,
  * at {@code <slug>/spj-<version>.cpp} (MinIO {@code sources/<slug>/spj-<version>.cpp}), so a key never changes content:
  * every reader gets the source its row names, a replacement that rolls back leaves the old source readable, and no

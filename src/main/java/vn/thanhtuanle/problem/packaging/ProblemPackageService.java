@@ -21,6 +21,7 @@ import vn.thanhtuanle.problem.ProblemRepository;
 import vn.thanhtuanle.problem.ProblemService;
 import vn.thanhtuanle.problem.dto.CreateProblemDto;
 import vn.thanhtuanle.problem.dto.ProblemResponseDto;
+import vn.thanhtuanle.problem.dto.TestCasePoints;
 import vn.thanhtuanle.testcase.TestCaseBundleException;
 import vn.thanhtuanle.testcase.TestCaseSourceStore;
 
@@ -29,6 +30,7 @@ import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -74,12 +76,19 @@ public class ProblemPackageService {
 
         ProblemPackage toPackage() {
             List<String> samples = testCases.stream().filter(PlannedTestCase::sample).map(PlannedTestCase::name).toList();
-            return new ProblemPackage(ProblemPackage.SCHEMA_VERSION, problem, samples);
+            Map<String, TestCasePoints> points = new LinkedHashMap<>();
+            for (PlannedTestCase tc : testCases) {
+                if (tc.points().points().signum() > 0 || tc.points().subtask() != null) {
+                    points.put(tc.name(), tc.points());
+                }
+            }
+            return new ProblemPackage(ProblemPackage.SCHEMA_VERSION, problem, samples, points);
         }
     }
 
-    /** A test case to export: its name, where its files are stored, and whether it is a sample. */
-    public record PlannedTestCase(String name, String inputPath, String outputPath, boolean sample) {
+    /** A test case to export: its name, where its files are stored, whether it is a sample, and its points. */
+    public record PlannedTestCase(String name, String inputPath, String outputPath, boolean sample,
+                                  TestCasePoints points) {
     }
 
     /**
@@ -123,7 +132,8 @@ public class ProblemPackageService {
                 .status(ProblemStatus.fromValue(problem.getStatus()))
                 .build();
         List<PlannedTestCase> testCases = problem.getTestCases().stream()
-                .map(tc -> new PlannedTestCase(nameOf(tc.getInput()), tc.getInput(), tc.getOutput(), tc.isSample()))
+                .map(tc -> new PlannedTestCase(nameOf(tc.getInput()), tc.getInput(), tc.getOutput(), tc.isSample(),
+                        TestCasePoints.of(tc)))
                 .sorted(byName(PlannedTestCase::name).thenComparing(PlannedTestCase::inputPath))
                 .toList();
         String checkerVersion = problem.isSpj() ? problem.getSpjVersion() : null;
@@ -135,7 +145,7 @@ public class ProblemPackageService {
     /**
      * The test cases under names the import accepts, each name once, so that a copy loses no test case. A name that
      * fails {@link #NAME} (older uploads kept any file name), or repeats an earlier one, becomes the next free integer
-     * above the largest numeric name, in plan order; the sample flag goes with it.
+     * above the largest numeric name, in plan order; the sample flag and the points go with it.
      */
     private static List<PlannedTestCase> withImportableNames(List<PlannedTestCase> testCases) {
         Set<String> taken = new HashSet<>();
@@ -156,7 +166,8 @@ public class ProblemPackageService {
                 next++;
             } while (taken.contains(String.valueOf(next)));
             PlannedTestCase tc = renamed.get(i);
-            renamed.set(i, new PlannedTestCase(String.valueOf(next), tc.inputPath(), tc.outputPath(), tc.sample()));
+            renamed.set(i, new PlannedTestCase(String.valueOf(next), tc.inputPath(), tc.outputPath(), tc.sample(),
+                    tc.points()));
         }
         renamed.sort(byName(PlannedTestCase::name));
         return renamed;
@@ -205,8 +216,10 @@ public class ProblemPackageService {
             dto.setProblemSlug(slugOverride);
         }
         validate(dto);
+        validate(pkg); // its points; the problem, without @Valid there, is checked above
         List<PackagedTestCase> testCases = testCasesOf(entries,
-                pkg.samples() == null ? Set.of() : new HashSet<>(pkg.samples()));
+                pkg.samples() == null ? Set.of() : new HashSet<>(pkg.samples()),
+                pkg.points() == null ? Map.of() : pkg.points());
         if (testCases.isEmpty()) {
             throw new IllegalArgumentException("Package has no test cases");
         }
@@ -227,9 +240,9 @@ public class ProblemPackageService {
     }
 
     /** The first violation by property path, so the message does not depend on the validator's set order. */
-    private void validate(CreateProblemDto dto) {
-        validator.validate(dto).stream()
-                .min(Comparator.<ConstraintViolation<CreateProblemDto>, String>comparing(v -> v.getPropertyPath().toString())
+    private <T> void validate(T part) {
+        validator.validate(part).stream()
+                .min(Comparator.<ConstraintViolation<T>, String>comparing(v -> v.getPropertyPath().toString())
                         .thenComparing(ConstraintViolation::getMessage))
                 .ifPresent(v -> {
                     throw new IllegalArgumentException("problem.json: " + v.getPropertyPath() + " " + v.getMessage());
@@ -237,7 +250,8 @@ public class ProblemPackageService {
     }
 
     /** Every {@code <name>.in} with a valid name and a matching {@code <name>.out}; the rest is ignored. */
-    private static List<PackagedTestCase> testCasesOf(Map<String, byte[]> entries, Set<String> samples) {
+    private static List<PackagedTestCase> testCasesOf(Map<String, byte[]> entries, Set<String> samples,
+                                                      Map<String, TestCasePoints> points) {
         List<PackagedTestCase> testCases = new ArrayList<>();
         entries.forEach((file, input) -> {
             if (!file.endsWith(IN)) {
@@ -246,7 +260,7 @@ public class ProblemPackageService {
             String name = file.substring(0, file.length() - IN.length());
             byte[] output = entries.get(name + OUT);
             if (NAME.matcher(name).matches() && output != null) {
-                testCases.add(new PackagedTestCase(name, input, output, samples.contains(name)));
+                testCases.add(new PackagedTestCase(name, input, output, samples.contains(name), points.get(name)));
             }
         });
         testCases.sort(byName(PackagedTestCase::name));

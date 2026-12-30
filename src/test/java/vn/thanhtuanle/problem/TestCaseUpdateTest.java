@@ -17,16 +17,21 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import vn.thanhtuanle.entity.Problem;
 import vn.thanhtuanle.entity.TestCase;
 import vn.thanhtuanle.oj.common.web.error.ResourceNotFoundException;
+import vn.thanhtuanle.problem.dto.TestCasePoints;
 import vn.thanhtuanle.problem.dto.TestCaseResponse;
 import vn.thanhtuanle.problem.dto.TestCaseSummary;
 import vn.thanhtuanle.support.PostgresTest;
 import vn.thanhtuanle.testcase.BundleFile;
 import vn.thanhtuanle.testcase.InMemoryTestCaseSourceStore;
+import vn.thanhtuanle.testcase.TestCaseBundleException;
 import vn.thanhtuanle.testcase.TestCaseBundleStore;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -38,9 +43,13 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /** Test-case list previews, read one and update, on Postgres; the add/update race needs the problem row lock. */
 class TestCaseUpdateTest extends PostgresTest {
@@ -159,6 +168,76 @@ class TestCaseUpdateTest extends PostgresTest {
         assertBlockedWhileLocked(() -> service.addTestCase(slug, part("input", "n\n"), part("output", "m\n")));
     }
 
+    private static TestCasePoints points(int points, Integer subtask) {
+        return new TestCasePoints(BigDecimal.valueOf(points), subtask == null ? null : BigDecimal.valueOf(subtask));
+    }
+
+    private UUID addSecond() throws Exception {
+        service.addTestCase(slug, part("input", "n\n"), part("output", "m\n"));
+        return service.listTestCases(slug).get(1).id();
+    }
+
+    @Test
+    void setPointsStoresThemAndPublishesThemInTheBundle() throws Exception {
+        UUID secondId = addSecond();
+
+        service.setPoints(slug, Map.of(firstId, points(40, null), secondId, points(60, 1)));
+
+        assertThat(service.listTestCases(slug)).extracting(TestCaseSummary::points, TestCaseSummary::subtask)
+                .containsExactly(tuple(40, null), tuple(60, 1));
+        assertThat(publishedInfo()).contains("\"points\" : 40").contains("\"points\" : 60").contains("\"subtask\" : 1");
+    }
+
+    @Test
+    void setPointsKeepsThoseOfATestLeftOutAndANewTestHasNone() throws Exception {
+        service.setPoints(slug, Map.of(firstId, points(40, 2)));
+        UUID secondId = addSecond();
+        assertThat(service.listTestCases(slug)).extracting(TestCaseSummary::points, TestCaseSummary::subtask)
+                .containsExactly(tuple(40, 2), tuple(0, null));
+
+        service.setPoints(slug, Map.of(secondId, points(5, null)));
+
+        assertThat(service.listTestCases(slug)).extracting(TestCaseSummary::points, TestCaseSummary::subtask)
+                .containsExactly(tuple(40, 2), tuple(5, null));
+    }
+
+    @Test
+    void setPointsOfATestOfAnotherProblemChangesAndPublishesNothing() {
+        Map<UUID, TestCasePoints> withAStranger = new LinkedHashMap<>();
+        withAStranger.put(firstId, points(40, null));
+        withAStranger.put(UUID.randomUUID(), points(60, null));
+
+        assertThatThrownBy(() -> service.setPoints(slug, withAStranger)).isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(service.listTestCases(slug)).extracting(TestCaseSummary::points).containsExactly(0);
+        verify(bundleStore, never()).publish(any(), any());
+    }
+
+    @Test
+    void setPointsKeepsTheOldOnesWhenTheBundleCannotBePublished() {
+        when(bundleStore.publish(eq(slug), any())).thenThrow(new TestCaseBundleException("MinIO is down"));
+
+        assertThatThrownBy(() -> service.setPoints(slug, Map.of(firstId, points(40, 1))))
+                .isInstanceOf(TestCaseBundleException.class);
+
+        assertThat(service.listTestCases(slug)).extracting(TestCaseSummary::points, TestCaseSummary::subtask)
+                .containsExactly(tuple(0, null));
+    }
+
+    @Test
+    void setPointsOfAnUnknownProblemIs404() {
+        assertThatThrownBy(() -> service.setPoints("no-such-slug", Map.of(firstId, points(1, null))))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void setPointsWaitsWhileAnotherTransactionHoldsTheProblemRow() throws Exception {
+        assertBlockedWhileLocked(() -> {
+            service.setPoints(slug, Map.of(firstId, points(40, null)));
+            return null;
+        });
+    }
+
     @Test
     void concurrentAddsGetDistinctNamesAndTheBundleMatchesTheRows() throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(2);
@@ -211,6 +290,14 @@ class TestCaseUpdateTest extends PostgresTest {
             release.countDown();
             pool.shutdownNow();
         }
+    }
+
+    private String publishedInfo() {
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<BundleFile>> files = ArgumentCaptor.forClass(List.class);
+        verify(bundleStore, atLeastOnce()).publish(eq(slug), files.capture());
+        return files.getValue().stream().filter(f -> f.name().equals("info")).findFirst()
+                .map(f -> new String(f.content(), StandardCharsets.UTF_8)).orElseThrow();
     }
 
     private List<String> publishedInputNames() {

@@ -7,5 +7,5 @@ import java.util.UUID;
  * {@code GET .../test-cases/{id}} serves on demand.
  */
 public record TestCaseSummary(UUID id, String name, boolean sample, long inputSize, long outputSize,
-                              String inputPreview, String outputPreview) {
+                              String inputPreview, String outputPreview, int points, Integer subtask) {
 }

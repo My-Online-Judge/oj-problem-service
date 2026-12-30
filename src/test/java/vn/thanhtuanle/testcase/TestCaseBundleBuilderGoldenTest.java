@@ -37,7 +37,8 @@ class TestCaseBundleBuilderGoldenTest {
     private static List<TestCaseBundleBuilder.SourcePair> pairs() throws IOException {
         List<TestCaseBundleBuilder.SourcePair> pairs = new ArrayList<>();
         for (String n : List.of("1", "2", "10")) {
-            pairs.add(new TestCaseBundleBuilder.SourcePair(n + ".in", fixture(n + ".in"), n + ".out", fixture(n + ".out")));
+            pairs.add(new TestCaseBundleBuilder.SourcePair(n + ".in", fixture(n + ".in"), n + ".out", fixture(n + ".out"),
+                    0, null));
         }
         return pairs;
     }

@@ -21,8 +21,8 @@ import java.util.TreeMap;
  */
 final class TestCaseBundleBuilder {
 
-    /** One test case: file names as they appear in the bundle ({@code 1.in}, {@code 1.out}) and contents. */
-    record SourcePair(String inputName, byte[] input, String outputName, byte[] output) {
+    /** One test case: file names as they appear in the bundle ({@code 1.in}, {@code 1.out}), contents and points. */
+    record SourcePair(String inputName, byte[] input, String outputName, byte[] output, int points, Integer subtask) {
     }
 
     /** Version of the bundle format; bump it when the bundle's content rules change so bundles are published again. */
@@ -58,8 +58,12 @@ final class TestCaseBundleBuilder {
         return info(pairs, null);
     }
 
-    /** judge-server reads {@code spj} and {@code test_cases}; {@code spj_version} is there for the hash only. */
+    /**
+     * judge-server reads {@code spj} and {@code test_cases}; {@code spj_version} is there for the hash only. The worker
+     * reads {@code points} and {@code subtask}, which are there only when the problem has points.
+     */
     static byte[] info(List<SourcePair> pairs, String spjVersion) {
+        boolean scored = pairs.stream().anyMatch(pair -> pair.points() > 0);
         Map<String, Map<String, Object>> testCases = new TreeMap<>(); // keyed by name, in string order
         for (SourcePair pair : pairs) {
             Map<String, Object> tc = new LinkedHashMap<>();
@@ -69,6 +73,12 @@ final class TestCaseBundleBuilder {
             tc.put("output_size", pair.output().length);
             tc.put("output_md5", md5Hex(pair.output()));
             tc.put("stripped_output_md5", md5Hex(comparedOutput(pair.output())));
+            if (scored) {
+                tc.put("points", pair.points());
+                if (pair.subtask() != null) {
+                    tc.put("subtask", pair.subtask());
+                }
+            }
             testCases.put(pair.inputName().replace(".in", ""), tc);
         }
         Map<String, Object> info = new LinkedHashMap<>();

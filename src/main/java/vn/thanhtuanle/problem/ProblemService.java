@@ -87,7 +87,7 @@ public class ProblemService {
 
     /**
      * Creates a problem from an imported package, by {@link #createProblem}'s rules. Each test case keeps its package
-     * name ({@code <slug>/<name>.in|out}) and its sample flag. A {@code checkerSource} (null: none) follows an upload's
+     * name ({@code <slug>/<name>.in|out}), its sample flag and its points. A {@code checkerSource} (null: none) follows an upload's
      * rules ({@link CheckerService#requireValidSource}); it is stored under its version and the problem marked as judged
      * by it before the bundle is published, so the first bundle already carries it.
      */
@@ -107,12 +107,16 @@ public class ProblemService {
             String outputPath = String.format("%s/%s%s", problem.getProblemSlug(), tc.name(), AppProperties.OUTPUT_FILE_EXTENSION);
             sources.put(inputPath, tc.input());
             sources.put(outputPath, tc.output());
-            problem.getTestCases().add(TestCase.builder()
+            TestCase testCase = TestCase.builder()
                     .input(inputPath)
                     .output(outputPath)
                     .sample(tc.sample())
                     .problem(problem)
-                    .build());
+                    .build();
+            if (tc.points() != null) {
+                tc.points().applyTo(testCase);
+            }
+            problem.getTestCases().add(testCase);
         }
         if (checkerSource != null) {
             String version = CheckerService.versionOf(checkerSource);

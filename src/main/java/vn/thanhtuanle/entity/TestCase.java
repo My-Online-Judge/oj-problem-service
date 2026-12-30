@@ -29,6 +29,12 @@ public class TestCase extends BaseEntity {
     @Column(name = "is_sample", nullable = false)
     private boolean sample;
 
+    @Column(nullable = false)
+    private int points;
+
+    /** The subtask it belongs to, null for a test that earns its own points. */
+    private Integer subtask;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "problem_id")
     private Problem problem;
