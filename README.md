@@ -82,6 +82,14 @@ Leaderboard: `GET /api/v1/leaderboard?page&size` (public) ranks users by ACTIVE 
 practice and in contests; equal counts share a rank. Results a freeze hides count once they are revealed. It is read at
 most once a minute per instance. Practice submissions judged before V13 are not counted, until a rejudge names their user.
 
+Points (V14): `PUT /problems/{slug}/test-cases/points {"testCases": {"<id>": {"points", "subtask"}}}` (`problem:update`)
+sets whole points from 0 to 1000 and a subtask from 1 to 100 (null: none) for the tests named, in one save; the others
+keep theirs. The tests of one subtask earn their points only when all of them pass. The save takes the problem row lock
+and republishes the bundle: `info` carries `points` and `subtask` per test when any test has points, and is unchanged
+byte for byte when none has. The worker does the scoring. A package's `problem.json` carries the same values under
+`points`, by test name; one without it imports with no points. Changing points does not touch submissions already
+judged: rejudge the problem for that. In contests, the leaderboard and "solved", Partially accepted counts as a wrong try.
+
 Checkers: `PUT/GET/DELETE /problems/{slug}/checker` (`problem:update`) store a C++ checker under its version, at
 `sources/<slug>/spj-<sha256 hex>.cpp`, and republish the bundle with `"spj": true`; the row's `spj` and `spj_version`
 (sha256 of the source) travel in the judge spec. Upload, removal, test-case changes and problem edits all take the

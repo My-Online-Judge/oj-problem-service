@@ -253,6 +253,18 @@ class ProblemPackageImportTest extends PackagingPostgresTest {
     }
 
     @Test
+    void pointsOutOfRangeAre400() throws Exception {
+        String slug = newSlug("imp");
+        ObjectNode json = problemJson(slug);
+        json.putObject("points").putObject("1").put("points", 1001);
+
+        importZip(zip(entries(json)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("problem.json: points[1].points must be less than or equal to 1000"));
+        assertThat(problemCount(slug)).isZero();
+    }
+
+    @Test
     void macOsResourceForksAreIgnored() throws Exception {
         String slug = newSlug("imp");
         Map<String, byte[]> entries = new LinkedHashMap<>();

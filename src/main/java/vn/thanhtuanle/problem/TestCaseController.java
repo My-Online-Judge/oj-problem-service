@@ -23,6 +23,7 @@ import vn.thanhtuanle.common.constant.Routes;
 import vn.thanhtuanle.oj.common.web.payload.ApiResponse;
 import vn.thanhtuanle.problem.dto.TestCaseResponse;
 import vn.thanhtuanle.problem.dto.TestCaseSummary;
+import vn.thanhtuanle.problem.dto.UpdateTestCasePointsRequest;
 import vn.thanhtuanle.problem.dto.UpdateTestCaseSampleRequest;
 
 import java.io.IOException;
@@ -94,6 +95,15 @@ public class TestCaseController {
             @PathVariable UUID testCaseId) {
         log.info("Start delete test case: slug={}, id={}", slug, testCaseId);
         testCaseService.deleteTestCase(slug, testCaseId);
+        return ApiResponse.success();
+    }
+
+    @PutMapping("/points")
+    @Operation(summary = "Set the points and subtasks of a problem's test cases, all in one save (admin only)")
+    @PreAuthorize("hasAuthority('problem:update')")
+    public ApiResponse<Void> setPoints(@PathVariable String slug, @Valid @RequestBody UpdateTestCasePointsRequest body) {
+        log.info("Start set test case points: slug={}, count={}", slug, body.testCases().size());
+        testCaseService.setPoints(slug, body.testCases());
         return ApiResponse.success();
     }
 

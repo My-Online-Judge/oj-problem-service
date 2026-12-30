@@ -192,6 +192,7 @@ class ProblemPackageRoundTripTest extends PackagingPostgresTest {
                 "testcases/2.in", "testcases/2.out", "testcases/10.in", "testcases/10.out");
         assertThat(entries.get("testcases/10.out")).isEqualTo(utf8(CASES.get("10")[1]));
         String text = new String(entries.get("problem.json"), StandardCharsets.UTF_8);
+        assertThat(text).as("no test case has points").doesNotContain("\"points\"");
         assertThat(text).as("pretty-printed").contains("\"schemaVersion\" : 1");
         JsonNode json = objectMapper.readTree(text);
         assertThat(json.get("schemaVersion").intValue()).isEqualTo(1);
@@ -267,6 +268,40 @@ class ProblemPackageRoundTripTest extends PackagingPostgresTest {
                         .with(admin("problem:create")))
                 .andExpect(status().isCreated());
         assertThat(contents(copy)).hasSize(7).isEqualTo(contents(slug));
+    }
+
+    /** Every test case's input, points and subtask, by input. */
+    private List<String> points(String slug) {
+        return jdbc.query("""
+                SELECT tc.input, tc.points, tc.subtask FROM t_test_cases tc JOIN t_problems p ON p.id = tc.problem_id
+                WHERE p.problem_slug = ?""", (rs, i) -> new String(sources.files.get(rs.getString(1)), StandardCharsets.UTF_8)
+                + " | " + rs.getInt(2) + " | " + rs.getObject(3), slug).stream().sorted().toList();
+    }
+
+    /** A test case the export renames keeps its points too. */
+    @Test
+    void roundTripKeepsThePointsAndSubtasks() throws Exception {
+        String slug = newSlug("rt");
+        String copy = slug + "-copy";
+        seed(slug);
+        jdbc.update("UPDATE t_test_cases SET points = 40 WHERE input = ?", slug + "/2.in");
+        jdbc.update("UPDATE t_test_cases SET points = 60, subtask = 1, input = ?, output = ? WHERE input = ?",
+                slug + "/big one.in", slug + "/big one.out", slug + "/10.in");
+        sources.put(slug + "/big one.in", utf8(CASES.get("10")[0]));
+        sources.put(slug + "/big one.out", utf8(CASES.get("10")[1]));
+
+        byte[] pkg = export(slug);
+
+        assertThat(objectMapper.readTree(unzip(pkg).get("problem.json")).get("points"))
+                .isEqualTo(objectMapper.readTree("""
+                        {"2": {"points": 40, "subtask": null}, "3": {"points": 60, "subtask": 1}}"""));
+        mvc.perform(multipart("/api/v1/problems/import")
+                        .file(new MockMultipartFile("file", slug + ".zip", "application/zip", pkg))
+                        .param("slugOverride", copy)
+                        .with(admin("problem:create")))
+                .andExpect(status().isCreated());
+        assertThat(points(copy)).hasSize(3).isEqualTo(points(slug));
+        assertThat(publishedInfo(copy)).contains("\"points\" : 40").contains("\"points\" : 60").contains("\"subtask\" : 1");
     }
 
     private static final String CHECKER = """

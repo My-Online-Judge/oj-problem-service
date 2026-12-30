@@ -36,7 +36,8 @@ public class TestCaseBundlePublisher {
         for (TestCase tc : problem.getTestCases()) {
             pairs.add(new TestCaseBundleBuilder.SourcePair(
                     fileName(tc.getInput()), read(tc.getInput()),
-                    fileName(tc.getOutput()), read(tc.getOutput())));
+                    fileName(tc.getOutput()), read(tc.getOutput()),
+                    tc.getPoints(), tc.getSubtask()));
         }
         if (pairs.isEmpty()) {
             throw new TestCaseBundleException("Problem " + problem.getProblemSlug() + " has no test cases");

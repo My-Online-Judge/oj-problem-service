@@ -15,6 +15,7 @@ import vn.thanhtuanle.entity.Problem;
 import vn.thanhtuanle.entity.TestCase;
 import vn.thanhtuanle.oj.common.text.TextCaps;
 import vn.thanhtuanle.problem.dto.TestCaseContext;
+import vn.thanhtuanle.problem.dto.TestCasePoints;
 import vn.thanhtuanle.problem.dto.TestCaseResponse;
 import vn.thanhtuanle.problem.dto.TestCaseSummary;
 import vn.thanhtuanle.testcase.TestCaseBundlePublisher;
@@ -30,7 +31,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Manages a problem's test cases after creation (list / read / add / update / import / delete). Files are kept in the
@@ -250,6 +253,28 @@ public class TestCaseService {
         return toSummary(tc, headQuietly(tc.getInput()), headQuietly(tc.getOutput()));
     }
 
+    /**
+     * Sets the points and subtask of the test cases named; the others keep theirs. The worker scores by the bundle, so
+     * it is republished. A submission judged before keeps its score until it is rejudged.
+     */
+    @Transactional
+    public void setPoints(String slug, Map<UUID, TestCasePoints> pointsById) {
+        log.info("Start set points of {} test cases of problem: {}", pointsById.size(), slug);
+        Problem problem = getProblemForUpdateOrThrow(slug);
+        Map<UUID, TestCase> testCases = problem.getTestCases().stream()
+                .collect(Collectors.toMap(TestCase::getId, Function.identity()));
+        pointsById.forEach((id, points) -> {
+            TestCase tc = testCases.get(id);
+            if (tc == null) {
+                throw new IllegalArgumentException("Test case " + id + " is no longer in this problem: reload the page");
+            }
+            points.applyTo(tc);
+        });
+        problemRepository.saveAndFlush(problem); // a constraint failure surfaces before CURRENT moves
+        publisher.publish(problem);
+        log.info("End set points of problem: {}", slug);
+    }
+
     // --- persistence / IO helpers -------------------------------------------------------------
 
     private TestCase persistTestCase(Problem problem, String slug, int index, byte[] inBytes, byte[] outBytes) {
@@ -317,7 +342,7 @@ public class TestCaseService {
 
     private TestCaseSummary toSummary(TestCase tc, TestCaseSourceStore.Head in, TestCaseSourceStore.Head out) {
         return new TestCaseSummary(tc.getId(), baseNameOf(tc.getInput()), tc.isSample(),
-                in.size(), out.size(), previewOf(in), previewOf(out));
+                in.size(), out.size(), previewOf(in), previewOf(out), tc.getPoints(), tc.getSubtask());
     }
 
     private static TestCaseSourceStore.Head headOf(byte[] bytes) {
