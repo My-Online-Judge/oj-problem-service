@@ -95,4 +95,42 @@ class ProblemSearchTest extends PostgresTest {
         assertThat(search(marker, 10, true).getData()).extracting(ProblemResponseDto::getProblemSlug)
                 .containsExactlyInAnyOrder(marker + "-live", marker + "-draft");
     }
+
+    /** A statement can hold its images as data: URIs, so a page of problems never carries the statements. */
+    @Test
+    void theListLeavesOutTheStatement() {
+        String slug = "list" + UUID.randomUUID().toString().substring(0, 8);
+        problems.save(Problem.builder().title("Listed").problemSlug(slug).description("statement").subject("math")
+                .inputDescription("in").outputDescription("out").sampleInput("1").sampleOutput("2").hint("note")
+                .status(ProblemStatus.ACTIVE.getValue()).timeLimit(1500).memoryLimit(128L).hardnessLevel(2).spj(true).build());
+
+        assertThat(search(slug, 10, false).getData()).singleElement().satisfies(p -> {
+            assertThat(p).extracting(ProblemResponseDto::getDescription, ProblemResponseDto::getInputDescription,
+                    ProblemResponseDto::getOutputDescription, ProblemResponseDto::getSampleInput,
+                    ProblemResponseDto::getSampleOutput, ProblemResponseDto::getHint).containsOnlyNulls();
+            assertThat(p).extracting(ProblemResponseDto::getTitle, ProblemResponseDto::getProblemSlug,
+                    ProblemResponseDto::getSubject, ProblemResponseDto::getTimeLimit, ProblemResponseDto::getMemoryLimit,
+                    ProblemResponseDto::getHardnessLevel, ProblemResponseDto::getStatus, ProblemResponseDto::isSpj,
+                    ProblemResponseDto::getTotalSubmission, ProblemResponseDto::getAcceptedSubmission)
+                    .containsExactly("Listed", slug, "math", 1500, 128, 2, 1, true, 0, 0);
+            assertThat(p.getId()).isNotNull();
+            assertThat(p.getCreatedAt()).isNotNull();
+        });
+        assertThat(problemService.getProblemBySlug(slug, false).getDescription()).isEqualTo("statement");
+    }
+
+    /** The letters of an embedded image are not text: "QUJD" is inside one here. */
+    @Test
+    void theSearchSkipsEmbeddedImages() {
+        String marker = UUID.randomUUID().toString().substring(0, 8);
+        problems.save(Problem.builder().title("Picture").problemSlug("image-" + marker)
+                .description("<p>before " + marker + " <img src=\"data:image/png;base64,QUJD" + marker + "xyz+/=\"> after-"
+                        + marker + "</p>")
+                .status(ProblemStatus.ACTIVE.getValue()).timeLimit(1000).memoryLimit(256L).build());
+
+        assertThat(search("QUJD" + marker, 10, false).getData()).isEmpty();
+        assertThat(search("QUJD" + marker, 10, false).getTotalElements()).isZero();
+        assertThat(search("before " + marker, 10, false).getData()).hasSize(1);
+        assertThat(search("after-" + marker, 10, false).getData()).hasSize(1);
+    }
 }
