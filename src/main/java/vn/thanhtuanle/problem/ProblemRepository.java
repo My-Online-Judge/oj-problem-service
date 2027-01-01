@@ -65,6 +65,9 @@ public interface ProblemRepository extends JpaRepository<Problem, UUID>, JpaSpec
      */
     String SEARCH_PATTERN = "CONCAT('%', replace(replace(replace(:search, '\\', '\\\\'), '%', '\\%'), '_', '\\_'), '%')";
 
+    /** The description without the data of its embedded images, whose letters would match a search by chance. */
+    String SEARCHED_DESCRIPTION = "regexp_replace(p.description, 'data:[^;,]*;base64,[A-Za-z0-9+/=]*', '', 'g')";
+
     /**
      * The WHERE of {@link #findProblemsWithStats}, shared by the page query and its count so they cannot drift.
      * The search matches the title, the description or the slug (slugs are public), as literal text: {@code %} and
@@ -72,7 +75,7 @@ public interface ProblemRepository extends JpaRepository<Problem, UUID>, JpaSpec
      * caller without {@code includeInactive} may see.
      */
     String PROBLEM_FILTER = "WHERE (:search IS NULL OR p.title ILIKE " + SEARCH_PATTERN + " ESCAPE '\\'\n"
-            + "       OR p.description ILIKE " + SEARCH_PATTERN + " ESCAPE '\\'\n"
+            + "       OR " + SEARCHED_DESCRIPTION + " ILIKE " + SEARCH_PATTERN + " ESCAPE '\\'\n"
             + "       OR p.problem_slug ILIKE " + SEARCH_PATTERN + " ESCAPE '\\')\n"
             + """
               AND (:status IS NULL OR p.status = :status)
@@ -82,10 +85,14 @@ public interface ProblemRepository extends JpaRepository<Problem, UUID>, JpaSpec
               AND (:includeInactive = TRUE OR p.status = 1 /* ProblemStatus.ACTIVE */)
             """;
 
-    /** Every live problem with its submission totals (terminal verdicts only, from v_public_problem_stats). */
+    /**
+     * Every live problem with its submission totals (terminal verdicts only, from v_public_problem_stats), without its
+     * statement: that can hold images, and no list shows it.
+     */
     @Query(value = """
             SELECT
-                p.*,
+                p.id, p.created_at, p.updated_at, p.created_by, p.updated_by, p.title, p.subject, p.time_limit,
+                p.memory_limit, p.hardness_level, p.problem_slug, p.status, p.spj,
                 CAST(COALESCE(st.total, 0) AS integer) AS totalSubmission,
                 CAST(COALESCE(st.accepted, 0) AS integer) AS acceptedSubmission
             FROM t_problems p

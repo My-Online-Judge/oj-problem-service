@@ -82,6 +82,10 @@ Leaderboard: `GET /api/v1/leaderboard?page&size` (public) ranks users by ACTIVE 
 practice and in contests; equal counts share a rank. Results a freeze hides count once they are revealed. It is read at
 most once a minute per instance. Practice submissions judged before V13 are not counted, until a rejudge names their user.
 
+Problem list: `GET /problems?page&size&search&…` leaves out the statement, samples and hint, which only
+`GET /problems/{slug}` returns: a statement can hold images as `data:` URIs. The search reads the description without
+that image data.
+
 Points (V14): `PUT /problems/{slug}/test-cases/points {"testCases": {"<id>": {"points", "subtask"}}}` (`problem:update`)
 sets whole points from 0 to 1000 and a subtask from 1 to 100 (null: none) for the tests named, in one save; the others
 keep theirs. The tests of one subtask earn their points only when all of them pass. The save takes the problem row lock
